@@ -21,7 +21,31 @@ export type CheckContext = {
   yachtFacts?: { name: string; text: string }[]; // each proposed yacht's data, lower-cased JSON
   allowedChannels: string[];
   isAgent: boolean;
+  // 30/11/2026: everything written so far (the timeline), lower-cased, so a
+  // crew member's name or a conversation can be checked against it.
+  knownText?: string;
 };
+
+// 30/11/2026: drafts named a chef ("Chef Eleni", "Chef Maria") that exists in
+// no yacht data and no email, and claimed George had just spoken with a
+// captain. A crew name must be in the yacht's data or the conversation; a
+// conversation must be on record.
+const CREW_NAME = /\b(?:chef|captain|capt\.|skipper|stewardess|chief stew|hostess|deckhand|engineer|first mate|mate)\s+([a-z]{3,})\b|\b([a-z]{3,}),?\s+(?:our|the|her|his|their)\s+(?:chef|captain|stewardess|hostess|skipper)\b/gi;
+const TALKED_WITH = /\b(?:i|i've|i have|i was|i've been|i just|i spoke|i talked)\b[^.?!\n]{0,25}\b(?:spoke|speaking|talked|talking|chatted|chatting|caught up|met)\s+(?:with|to)\s+(?:the |one of |her |his )?[^.?!\n]{0,30}\b(captain|chef|crew|owner|skipper|stewardess|central agent|manager)/i;
+export function inventedPeople(body: string, ctx: Pick<CheckContext, "yachtFacts" | "knownText">): string[] {
+  const out: string[] = [];
+  const known = `${(ctx.yachtFacts ?? []).map((y) => y.text).join(" ")} ${ctx.knownText ?? ""}`.toLowerCase();
+  for (const m of body.matchAll(CREW_NAME)) {
+    const raw = m[1] ?? m[2] ?? "";
+    if (!/^[A-Z][a-z]/.test(raw)) continue; // "the chef prepares", not a name
+    const name = raw.toLowerCase();
+    if (name && !known.includes(name)) out.push(`names a crew member "${m[0].trim()}" who is in no yacht data and no message: never invent crew names`);
+  }
+  const t = body.match(TALKED_WITH);
+  if (t && !known.includes(t[1].toLowerCase() + " ")) out.push(`claims George spoke with the ${t[1]} ("${t[0].trim().slice(0, 60)}"), which is not on record`);
+  else if (t) out.push(`says George spoke with the ${t[1]} recently ("${t[0].trim().slice(0, 60)}"): only if it really happened; George must confirm`);
+  return out;
+}
 
 export function wordCount(s: string): number {
   return (s.trim().match(/\S+/g) ?? []).length;
@@ -110,6 +134,10 @@ export function checkDraft(d: DraftLike, ctx: CheckContext): string[] {
   if (ch && ch !== "none" && ctx.allowedChannels.length && !ctx.allowedChannels.includes(ch)) p.push(`channel "${ch}" is not allowed for this client`);
   // 30/11/2026, George: first-name terms with everyone, clients too.
   if (/\b(dear (mr|mrs|ms|miss|dr)\.?)(\s|\b)/i.test(body)) p.push(ctx.isAgent ? "travel advisors are written to by first name, never Dear Mr/Mrs" : "clients are written to by first name (Hey Annie,), never Dear Mr./Mrs./Ms.");
+  p.push(...inventedPeople(body, ctx));
+  // 30/11/2026, George: only positive, as if we are closing together.
+  const neg = negativeFramingIn(all);
+  if (neg) p.push(`negative framing "${neg}": never mention changed plans, another broker, a different direction, cancelling, closing the file or that "no" is fine; write the next step forward`);
   if (/\b(attached|attachment|enclosed|i('| a)m (re-?)?sending (it|the proposal) (now|here))\b/i.test(body)) p.push("promises an attachment, but a follow-up cannot carry files (say the proposal comes in a separate email, or re-share the link)");
   return p;
 }
@@ -166,7 +194,7 @@ export function scenarioHint(a: {
 export const GREEK_RE = /[Ͱ-Ͽἀ-῿]/;
 type ClientTexts = {
   next_touch?: { subject?: string; body?: string; voice_note_script?: string; call_talking_points?: string[] } | null;
-  alternatives?: { subject?: string; body?: string; voice_note_script?: string }[] | null;
+  alternatives?: { subject?: string; body?: string; voice_note_script?: string; whatsapp_body?: string }[] | null;
   whatsapp_companion?: { body?: string } | string | null;
 };
 export function greekInClientText(o: ClientTexts | null | undefined): boolean {
@@ -174,7 +202,7 @@ export function greekInClientText(o: ClientTexts | null | undefined): boolean {
   const c = o.whatsapp_companion;
   const parts = [
     o.next_touch?.subject, o.next_touch?.body, o.next_touch?.voice_note_script, ...(o.next_touch?.call_talking_points ?? []),
-    ...(o.alternatives ?? []).flatMap((a) => [a?.subject, a?.body, a?.voice_note_script]),
+    ...(o.alternatives ?? []).flatMap((a) => [a?.subject, a?.body, a?.voice_note_script, a?.whatsapp_body]),
     typeof c === "string" ? c : c?.body,
   ];
   return parts.some((p) => typeof p === "string" && GREEK_RE.test(p));
@@ -183,5 +211,50 @@ export function greekInClientText(o: ClientTexts | null | undefined): boolean {
 export function keepSecond(first: ClientTexts, firstProblems: number, second: ClientTexts, secondProblems: number): boolean {
   const g1 = greekInClientText(first), g2 = greekInClientText(second);
   if (g1 !== g2) return g1;
+  // 30/11/2026: then a negative close ("I'll close the file") is the next worst.
+  const n1 = negativeInClientText(first), n2 = negativeInClientText(second);
+  if (n1 !== n2) return n1;
   return secondProblems <= firstProblems;
+}
+
+// ── 30/11/2026: only positive, as if we are closing together ────────────────
+// George: "δεν θέλω ποτέ σε κανένα follow-up να λέμε ότι αν έχεις αλλάξει τα
+// σχέδιά σου, αν έχεις πάει σε κάποιον άλλον, αν έχεις ακυρώσει το ταξίδι σου.
+// Θέλω να τους μιλάμε πάντα θετικά, σαν να κλείνουμε."
+export const NEGATIVE_FRAMING = new RegExp([
+  String.raw`close (the|your|my|this) (file|folder|request|search)`,
+  String.raw`set (greece|it|this|(the|your|our) [a-z' ]{0,30}) aside`,
+  String.raw`(a |in a )?different direction`,
+  String.raw`(plans?|things) (have |may have |might have )?(changed|shifted)`,
+  String.raw`if (your )?plans? (have |has )?(changed|shifted)`,
+  String.raw`(gone|went|booked|decided to go|going) (with (another|someone|a different)|elsewhere|somewhere else)`,
+  String.raw`(another|other) (broker|company|option elsewhere)`,
+  String.raw`cancel(l?ed|l?ing)? (the|your) (trip|plans?|charter)`,
+  String.raw`decided (against|not to)`,
+  String.raw`(totally|completely|perfectly|entirely) (fine|understandable|understand)`,
+  String.raw`(fine|okay|ok) either way`,
+  String.raw`either way`,
+  String.raw`(a |an? )?(simple|quick|short|one[- ]word) "?no"?,? (is|would be) (also |equally )?(fine|helpful|an answer)`,
+  String.raw`"?no"? is (also |equally )?(a|an) (answer|fine answer)`,
+  String.raw`(i|i'?d|i would) (completely |totally )?understand if`,
+  String.raw`not (be )?clutter(ing)? your inbox`,
+  String.raw`(i'?ll|i will) stop (writing|reaching|emailing)`,
+  String.raw`won'?t (write|trouble|bother) you again`,
+  String.raw`(one|a) (last|final) (note|email|message|follow[- ]?up)`,
+  String.raw`my final (note|email|message)`,
+  String.raw`(this|it) is (my|the) last (note|email|message)`,
+  String.raw`last (note|email|message) from me`,
+  String.raw`no longer (interested|looking|planning)`,
+  String.raw`if (now|it'?s|this) (is )?not (the )?right time`,
+  String.raw`(put|putting) (the|your) (plans?|trip) on hold`,
+].map((x) => String.raw`\b(?:${x})`).join("|"), "i");
+export function negativeFramingIn(text: string): string | null {
+  const m = (text || "").match(NEGATIVE_FRAMING);
+  return m ? m[0] : null;
+}
+export function negativeInClientText(o: Parameters<typeof greekInClientText>[0]): boolean {
+  if (!o) return false;
+  const c = o.whatsapp_companion;
+  const parts = [o.next_touch?.subject, o.next_touch?.body, o.next_touch?.voice_note_script, ...(o.alternatives ?? []).flatMap((a) => [a?.subject, a?.body, (a as { whatsapp_body?: string })?.whatsapp_body]), typeof c === "string" ? c : c?.body];
+  return parts.some((p) => typeof p === "string" && !!negativeFramingIn(p));
 }

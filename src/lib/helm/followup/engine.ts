@@ -18,7 +18,7 @@ import { readPipeline, type FuStep } from "@/lib/helm/pipeline";
 import { readFollowupSettings } from "./settings";
 import { clientTimezone, leadFacts, nextSendSlot, localDate, addDays, usBlackout, type Channel, type SendSlot } from "./calendar";
 import { readGmailByAddress, helmItems, timelineStats, trimForModel, type HelmMsg, type TimelineItem } from "./context";
-import { checkDraft, scenarioHint, deDash, greekInClientText, keepSecond, GREEK_RE, type CheckContext } from "./validate";
+import { checkDraft, scenarioHint, deDash, greekInClientText, negativeInClientText, negativeFramingIn, inventedPeople, keepSecond, GREEK_RE, type CheckContext } from "./validate";
 
 // ── Playbook from disk ─────────────────────────────────────────────────────
 const PLAYBOOK_PATH = path.join(process.cwd(), ".claude", "skills", "yacht-followup", "SKILL.md");
@@ -55,7 +55,7 @@ export type HelmRow = {
   extraction: unknown;
 };
 
-type Draft = { touch_type?: string; channel?: string; subject?: string; body?: string; voice_note_script?: string; call_talking_points?: string[]; angle_el?: string };
+type Draft = { touch_type?: string; channel?: string; subject?: string; body?: string; voice_note_script?: string; call_talking_points?: string[]; angle_el?: string; whatsapp_body?: string };
 type ModelOut = {
   snapshot_el?: string;
   temperature?: string;
@@ -282,7 +282,8 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
 - WhatsApp: one to three short lines, first name or a warm short greeting, never "Dear Ms." on WhatsApp, end with a light question. Use WhatsApp only if it is in allowed channels.
 - Never reuse a subject from constraints.used_subjects and never the touch type in forbidden_touch_types.
 - LANGUAGE: subject, body, voice_note_script and call_talking_points are written to the client in ENGLISH (American), always, even though you think in Greek for George. Only snapshot_el, rationale_el, angle_el, warnings_el and requires_human_reason_el are Greek, plain, no em dash.
-- Each alternative must be a genuinely different angle (different touch_type), same channel rules.
+- Each alternative must be a genuinely different angle (different touch_type), same channel rules. When constraints.whatsapp_pair is REQUIRED, every alternative also carries whatsapp_body: the same idea as THAT alternative in WhatsApp shape (George swaps the pair together when he picks an alternative).
+- GEORGE'S RULE, POSITIVE ONLY (30/11/2026): write as if we are closing the booking together. Never mention that plans may have changed or been set aside, another broker, a different direction, cancelling, closing the file, not cluttering the inbox, a last email, or that "no" is fine / "either way". Every message (email, WhatsApp and every alternative) ends on one confident next step the client can say yes to.
 - THE PAIR: when constraints.whatsapp_pair is REQUIRED, next_touch is the email and whatsapp_companion.body is the same idea for WhatsApp: 1 to 3 short lines, at most 45 words, the client's first name or a warm short greeting (never "Dear Ms."), no subject, no sign-off block, one light question, English. Rewrite it for WhatsApp; do not shorten the email.
 - Output the strict JSON from OUTPUT and nothing else. forward_plan may be left empty (the code owns the plan).`;
 
@@ -301,6 +302,7 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
     realUrgency: urgency.exists, availabilityKnown: false,
     knownAmounts: [...amounts, ...budgetNums], forbiddenTouchTypes: lastTouch ? [lastTouch] : [],
     allowedChannels: [...allowed, "none"], isAgent,
+    knownText: items.map((i) => `${i.subject ?? ""} ${i.text ?? ""}`).join("\n").toLowerCase(),
   };
 
   const pairWanted = waOk && allowed.includes("email");
@@ -323,6 +325,11 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
     if (ch !== "none") out.push(...checkDraft(fix(o.next_touch), ctx).map((x) => `next_touch: ${x}`));
     (o.alternatives ?? []).forEach((a, i) => out.push(...checkDraft(fix(a), ctx).map((x) => `alternative ${i + 1}: ${x}`)));
     if (pairWanted) {
+      (o.alternatives ?? []).forEach((a, i) => {
+        const w = (a?.whatsapp_body ?? "").trim();
+        if (!w) out.push(`alternative ${i + 1}: missing whatsapp_body (the WhatsApp version of THIS alternative)`);
+        else out.push(...checkDraft({ channel: "whatsapp", body: deDash(w) }, ctx).map((x) => `alternative ${i + 1} whatsapp: ${x}`));
+      });
       const wb = companionText(o);
       if (!wb.trim()) out.push("missing whatsapp_companion.body (the WhatsApp version of the same idea)");
       else out.push(...checkDraft({ channel: "whatsapp", body: deDash(wb) }, ctx).map((x) => `whatsapp_companion: ${x}`));
@@ -340,14 +347,15 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
       if (keepSecond(out, problems.length, second, p2.length)) { out = second; problems = p2; }
     } catch { /* keep the first answer, with its warnings */ }
   }
-  // 30/11/2026: still Greek after the retry? One rewrite whose only job is
-  // English. If even that fails, the Greek text is removed below: George sees
-  // an empty box and a warning, never a Greek email to a client.
+  // 30/11/2026: still Greek, or a negative close ("I'll close the file"),
+  // after the retry? One rewrite whose only job is English and positive. If
+  // the text is still Greek it is removed below (never a Greek email to a
+  // client); a negative phrase that survives is flagged at the top.
   let greekBlocked = false;
-  if (greekInClientText(out)) {
+  if (greekInClientText(out) || negativeInClientText(out)) {
     try {
-      const third = await ask("LANGUAGE ERROR: subject, body, voice_note_script, call_talking_points, every alternative and whatsapp_companion.body MUST be written in ENGLISH (American). Greek is allowed ONLY in the *_el fields. Rewrite the same ideas in English.");
-      if (!greekInClientText(third)) { out = third; problems = problemsOf(third); }
+      const third = await ask("FIX LANGUAGE AND TONE: subject, body, voice_note_script, call_talking_points, every alternative (body and whatsapp_body) and whatsapp_companion.body MUST be in ENGLISH (American); Greek ONLY in the *_el fields. And POSITIVE ONLY: remove every mention of changed plans, another broker, a different direction, cancelling, closing the file, not cluttering the inbox, a last email, or that no is fine / either way. End on one confident next step the client can say yes to. Return the full JSON.");
+      if (keepSecond(out, problems.length, third, problemsOf(third).length)) { out = third; problems = problemsOf(third); }
     } catch { /* handled below */ }
     greekBlocked = greekInClientText(out);
   }
@@ -395,6 +403,12 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
   const requiresHuman = !!out.requires_human || finalCode === "S4" || hint.code === "S4" || humanTopic;
 
   const warnings: string[] = (out.warnings_el ?? []).map(clean).filter(Boolean);
+  const negLeft = [out.next_touch?.subject, out.next_touch?.body, companionText(out), ...(out.alternatives ?? []).flatMap((a) => [a?.body, a?.whatsapp_body])]
+    .map((t) => negativeFramingIn(String(t ?? ""))).find(Boolean);
+  const invented = [out.next_touch?.body, companionText(out), ...(out.alternatives ?? []).flatMap((a) => [a?.body, a?.whatsapp_body])]
+    .flatMap((t) => inventedPeople(String(t ?? ""), ctx)).filter((x) => x.startsWith("names a crew") || x.startsWith("claims George"));
+  if (invented.length) warnings.unshift(`Πιθανό επινοημένο στοιχείο: ${invented[0]}. Έλεγξέ το ή σβήσ' το πριν στείλεις.`);
+  if (negLeft) warnings.unshift(`Αρνητική φράση στο κείμενο: «${negLeft}». Σβήσ' τη ή πάτα «Generate again»: τα follow-up μιλάνε μόνο θετικά.`);
   if (greekBlocked) warnings.unshift("Το μοντέλο έγραψε το κείμενο στα ελληνικά και τρεις φορές. Το έσβησα για να μη φύγει ποτέ ελληνικό email σε πελάτη. Πάτα «Generate again».");
   const en = (s: unknown) => { const c = clean(s); return GREEK_RE.test(c) ? "" : c; };
   let companion: FollowUpResult["whatsapp_companion"] = null;
@@ -457,6 +471,8 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
       .map((a) => ({
         touch_type: clean(a.touch_type), channel: allowed.includes(a.channel ?? "") ? a.channel : "email",
         subject: enSubject(a.subject), body: en(a.body) || en(a.voice_note_script), angle_el: clean(a.angle_el),
+        // 30/11/2026: the WhatsApp of THIS alternative, so "Use this one" swaps the pair.
+        whatsapp_body: pairWanted ? en(a.whatsapp_body).trim() : "",
       }))
       .filter((a) => a.body.trim())
       .slice(0, 2),

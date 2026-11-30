@@ -3,7 +3,7 @@
 // scenario reader (3, 4).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkDraft, scenarioHint, featureClaims, deDash, greekInClientText, keepSecond, type CheckContext } from "../../src/lib/helm/followup/validate.ts";
+import { checkDraft, scenarioHint, featureClaims, deDash, greekInClientText, keepSecond, negativeFramingIn, negativeInClientText, inventedPeople, type CheckContext } from "../../src/lib/helm/followup/validate.ts";
 import { helmSalutation, firstNameFromRecord, firstNameFromDisplay, nameFromOpening, greetingWordFrom } from "../../src/lib/helm/addressing.ts";
 
 const ctx: CheckContext = {
@@ -153,4 +153,53 @@ test("a client email that opens Dear Ms. is flagged", () => {
   const ctx = { realUrgency: false, availabilityKnown: false, knownAmounts: [], forbiddenTouchTypes: [], allowedChannels: ["email"], isAgent: false } as CheckContext;
   const p = checkDraft({ channel: "email", touch_type: "no_oriented_question", body: "Dear Ms. Castonguay,\n\nHave you set Greece aside for next year? A one word answer is fine, I will keep your week in view either way and close the file if needed.\n\nWarmly," }, ctx);
   assert.ok(p.some((x) => /first name/.test(x)), p.join(" | "));
+});
+
+// 30/11/2026, George: only positive, as if we are closing together.
+test("negative closes are caught, positive next steps are not", () => {
+  for (const neg of [
+    "If you have decided to go in a different direction, please just let me know.",
+    "I will close the file on my side so I am not cluttering your inbox.",
+    "Have you set your plans for Greece aside for next September?",
+    "Totally fine either way.",
+    "If your plans have changed, a quick no is fine.",
+    "A short \"no\" is also an answer that helps me.",
+    "In case you went with another broker, no problem.",
+    "I would completely understand if now is not the right time.",
+    "This is my last email about this trip.",
+    "If you have cancelled the trip, just tell me.",
+  ]) assert.ok(negativeFramingIn(neg), neg);
+  for (const pos of [
+    "Shall I ask the owner to pencil in your week while you look it over?",
+    "In my last email I sent the two options for Noema.",
+    "You decided to go with Noema, a lovely choice.",
+    "Would Thursday or Friday suit a ten-minute call to lock in the details?",
+    "Your September week is still the one I would choose for your family.",
+  ]) assert.equal(negativeFramingIn(pos), null, pos);
+});
+
+test("a positive answer beats a negative one; English still beats everything", () => {
+  const neg = { next_touch: { body: "Hey Annie, totally fine either way." } };
+  const pos = { next_touch: { body: "Hey Annie, shall I pencil in your week?" } };
+  assert.equal(keepSecond(neg, 0, pos, 3), true);
+  assert.equal(keepSecond(pos, 0, neg, 0), false);
+  assert.equal(negativeInClientText({ next_touch: { body: "Hi" }, alternatives: [{ body: "ok", whatsapp_body: "Close the file?" }] }), true);
+  const greekPos = { next_touch: { body: "Θέλετε να κλείσουμε;" } };
+  assert.equal(keepSecond(greekPos, 0, neg, 0), true);
+});
+
+test("a draft with a negative close is flagged by the checker", () => {
+  const ctx = { realUrgency: false, availabilityKnown: false, knownAmounts: [], forbiddenTouchTypes: [], allowedChannels: ["email"], isAgent: false } as CheckContext;
+  const p = checkDraft({ channel: "email", touch_type: "permission_to_close", subject: "Your week in September", body: "Hey Annie,\n\nYour week on the yacht is still the one I would pick for you both. If you have decided to go in a different direction, let me know and I will close the file on my side so I am not cluttering your inbox.\n\nWarmly," }, ctx);
+  assert.ok(p.some((x) => /negative framing/.test(x)), p.join(" | "));
+});
+
+// 30/11/2026: "Chef Eleni" and "Chef Maria" were in no yacht data.
+test("invented crew names and conversations are caught", () => {
+  const ctx = { yachtFacts: [{ name: "Noema", text: '{"crew_line":"passionate crew of six\\nawarded chef at medys 2026!"}' }], knownText: "hey annie, the two options for noema" };
+  assert.ok(inventedPeople("Chef Eleni is known for her way with local ingredients.", ctx).some((x) => /Chef Eleni/.test(x)));
+  assert.ok(inventedPeople("I was just speaking with one of Noema's captains about a route.", ctx).some((x) => /captain/.test(x)));
+  assert.deepEqual(inventedPeople("Noema's chef won an award at MEDYS 2026.", ctx), []);
+  const ctx2 = { yachtFacts: [{ name: "X", text: "led by captain panagiotis" }], knownText: "" };
+  assert.deepEqual(inventedPeople("Captain Panagiotis will meet you at the quay.", ctx2), []);
 });

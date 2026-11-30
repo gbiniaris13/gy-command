@@ -15,7 +15,7 @@ import type { FollowupSettings } from "@/lib/helm/followup/settings";
 import { TZ_CHOICES } from "@/lib/helm/followup/calendar";
 
 // 2026-11-16 — the research engine's answer, as the route returns it.
-type Draft = { touch_type?: string; channel?: string; subject?: string; body?: string; voice_note_script?: string; call_talking_points?: string[]; angle_el?: string };
+type Draft = { touch_type?: string; channel?: string; subject?: string; body?: string; voice_note_script?: string; call_talking_points?: string[]; angle_el?: string; whatsapp_body?: string };
 type Slot = { client_local: string; athens: string; window_client: string; window_athens: string; tz: string } | null;
 type Gen = {
   generated_at: string; model: string; snapshot_el: string; temperature: string; scenario: string; scenario_code: string;
@@ -93,6 +93,9 @@ export default function HelmFollowUp({
   const [draftBody, setDraftBody] = useState<string | null>(null);
   const [needsRegen, setNeedsRegen] = useState(false);
   const [waText, setWaText] = useState("");
+  // 30/11/2026: "Use this one" swaps the pair. An alternative made before
+  // the change carries no WhatsApp of its own: then the box says so.
+  const [waStale, setWaStale] = useState(false);
   const [waDone, setWaDone] = useState(false);
   const [emailDone, setEmailDone] = useState(false);
   const [checkedPhone, setCheckedPhone] = useState(false);
@@ -164,6 +167,11 @@ export default function HelmFollowUp({
     setBody(d.body || d.voice_note_script || "");
     setDraftBody(d.body || d.voice_note_script || "");
     setTouch(d.touch_type);
+    if (gen?.whatsapp_companion) {
+      setWaText(d.whatsapp_body || "");
+      setWaStale(!d.whatsapp_body);
+      setWaDone(false);
+    }
   }
 
   async function generate(differentFrom?: string) {
@@ -179,6 +187,7 @@ export default function HelmFollowUp({
       setGen(g);
       applyDraft(g.next_touch);
       setWaText(g.whatsapp_companion?.body || "");
+      setWaStale(false);
       setWaDone(false); setEmailDone(false); setCheckedPhone(false);
       setAsNew(false);
       if (g.next_touch.channel !== "none" && !(g.next_touch.body || g.next_touch.voice_note_script || "").trim()) {
@@ -494,7 +503,10 @@ export default function HelmFollowUp({
             {gen.whatsapp_companion.hold && (
               <div style={{ fontSize: 12, color: "#8a5a00", marginBottom: 6 }}>{gen.whatsapp_companion.hold_reason_el}</div>
             )}
-            <textarea value={waText} onChange={(e) => setWaText(e.target.value)} rows={4} style={textarea} />
+            {waStale && (
+              <div style={{ fontSize: 12, color: "#8a5a00", marginBottom: 6 }}>Αυτή η εκδοχή δεν έχει δικό της WhatsApp. Γράψ' το εδώ ή πάτα «Generate again».</div>
+            )}
+            <textarea value={waText} onChange={(e) => { setWaText(e.target.value); if (e.target.value.trim()) setWaStale(false); }} rows={4} style={textarea} />
             <div style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
               <button type="button" onClick={() => sendOnWhatsApp(waText)} disabled={busy !== null || waDone || !gateOpen || !waText.trim()}
                 style={{ ...primaryBtn, background: "#1f7a46", borderColor: "#1f7a46" }}>
@@ -523,6 +535,9 @@ export default function HelmFollowUp({
                   <div style={{ fontSize: 12, color: "#6b7280", marginBottom: 4 }}>{nice(a.touch_type)} · {a.angle_el}</div>
                   {a.subject && <div style={{ fontSize: 12.5, fontWeight: 600, color: "#0D1B2A" }}>{a.subject}</div>}
                   <div style={{ fontSize: 12.5, color: "#374151", whiteSpace: "pre-wrap", lineHeight: 1.5 }}>{a.body}</div>
+                  {gen.whatsapp_companion && a.whatsapp_body && (
+                    <div style={{ fontSize: 12, color: "#166534", whiteSpace: "pre-wrap", lineHeight: 1.45, marginTop: 6 }}><b>WhatsApp:</b> {a.whatsapp_body}</div>
+                  )}
                   <button type="button" onClick={() => applyDraft(a)} style={{ ...ghostBtn, marginTop: 6, padding: "4px 10px" }}>Use this one</button>
                 </div>
               ))}
