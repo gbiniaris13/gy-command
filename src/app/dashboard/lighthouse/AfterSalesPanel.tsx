@@ -246,8 +246,11 @@ export default function AfterSalesPanel({ departures = [], noCountry = 0, onPeop
           <div className="mt-3 space-y-1 border-t border-white/10 pt-3">
             {netToday.map((t) => (
               <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-blue">
-                <span>{nameOf(t.person)} · {t.kind_el} · {t.person.email}</span>
-                <button className="text-xs underline decoration-white/20 underline-offset-2 hover:text-soft-white" disabled={!!batch && !batch.finished} onClick={() => skip(t)}>Παράλειψε</button>
+                <span>{nameOf(t.person)} · {t.kind_el} · {t.person.email} · ανοίγει «{(t.preview?.body ?? "").split("\n")[0]}»</span>
+                <span className="flex gap-3">
+                  <button className="text-xs underline decoration-white/20 underline-offset-2 hover:text-soft-white" disabled={!!batch && !batch.finished} onClick={() => rename(t.person)}>τον λες «{t.person.first_name}»</button>
+                  <button className="text-xs underline decoration-white/20 underline-offset-2 hover:text-soft-white" disabled={!!batch && !batch.finished} onClick={() => skip(t)}>Παράλειψε</button>
+                </span>
               </div>
             ))}
           </div>
@@ -456,10 +459,11 @@ export default function AfterSalesPanel({ departures = [], noCountry = 0, onPeop
               {open === k && (
                 <div className="mt-3 space-y-1 border-t border-white/10 pt-3">
                   {ev.items.map((t) => (
-                    <div key={t.id}>
+                    <div key={t.id} className="flex flex-wrap items-center justify-between gap-2">
                       <button onClick={() => setOpen(k + "|" + t.id)} className="text-left text-sm text-muted-blue hover:text-soft-white">
                         {nameOf(t.person)} · {t.kind_el.replace("Χαμένο: ", "")} · {t.person.email}{t.trade_hint ? " · μοιάζει επαγγελματική διεύθυνση" : ""}
                       </button>
+                      <button onClick={() => rename(t.person)} className="text-xs text-muted-blue underline decoration-white/20 underline-offset-2 hover:text-soft-white">τον λες «{t.person.first_name}»</button>
                     </div>
                   ))}
                 </div>

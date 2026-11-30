@@ -51,7 +51,7 @@ export async function generateTouch(kind: Kind, c: Charter, p: Person, opts: { s
   // the Gmail metadata for the first name and George's Hey/Hi/Hello, so the
   // card opens "Hey Annie," and never with a surname. A name George set by
   // hand in the Lighthouse always wins.
-  if ((c.lost || c.network) && c.request_id && p.name_source !== "george") {
+  if ((c.lost || c.network) && c.request_id) {
     try {
       const { data: row } = await createServiceClient()
         .from("helm_requests")
@@ -59,7 +59,9 @@ export async function generateTouch(kind: Kind, c: Charter, p: Person, opts: { s
         .eq("id", c.request_id)
         .maybeSingle();
       if (row) {
-        const { salutation } = await friendlySalutation(row as never);
+        let { salutation } = await friendlySalutation(row as never);
+        // A name George set by hand: his name, with the word he uses.
+        if (p.name_source === "george") salutation = `${/^(Hi|Hello)\b/.exec(salutation ?? "")?.[1] ?? "Hey"} ${p.first_name},`;
         if (salutation && salutation !== greeting) {
           const lines = base.body.split("\n");
           if (lines[0] === greeting) { lines[0] = salutation; base = { ...base, body: lines.join("\n") }; greeting = salutation; }

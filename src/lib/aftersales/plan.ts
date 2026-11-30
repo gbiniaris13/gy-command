@@ -393,7 +393,7 @@ export async function loadLost(state: AfterSalesState, wonEmails: Set<string>, f
     const e = emailKey(s(r.client_email));
     const nm = `${s(r.client_name)} ${s(r.client_surname)} ${e}`.toLowerCase();
     // Not clients (George, 30/11/2026): no wishes and no notes either.
-    if (!e.includes("@") || BROKEN_DOMAIN.test(e) || NOT_CLIENTS.test(e) || /biniaris|test|example\.com/.test(nm) || wonEmails.has(e)) continue;
+    if (!e.includes("@") || BROKEN_DOMAIN.test(e) || NOT_CLIENTS.test(e) || /biniaris|\btest\b|example\.com/.test(nm) || wonEmails.has(e)) continue;
     if (s(r.request_type) === "travel_agent" || advisors.has(e)) continue;
     if (((r.booking ?? {}) as AnyRec).white_label === true) continue;
     const last = s(r.last_activity_at) || s(r.created_at);
@@ -408,7 +408,8 @@ export async function loadLost(state: AfterSalesState, wonEmails: Set<string>, f
     // Only a name George set by hand helps here: the record's own first word
     // can be a surname ("Ms. Castonguay" read "Hey Castonguay,"). Generate
     // asks Gmail for the real first name (helm/salutation.ts).
-    const { salutation } = helmSalutation(r as never, { firstName: state.people[e]?.first_name?.trim() || null });
+    const pref = state.people[e]?.first_name?.trim() || null;
+    const salutation = pref ? `Hey ${pref},` : helmSalutation(r as never).salutation;
     out.push({
       key: `lost:${s(r.id)}`, cabin_id: null, request_id: s(r.id), vessel: "", vessel_type: "",
       from: iso(r.dates_from), to: last.slice(0, 10), port_from: null, port_to: null, area: s(r.area) || null,
@@ -460,7 +461,7 @@ export async function loadNetwork(state: AfterSalesState, exclude: Set<string>, 
     const e = emailKey(s(r.client_email));
     const nm = `${s(r.client_name)} ${s(r.client_surname)} ${e}`.toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) || BROKEN_DOMAIN.test(e)) continue;
-    if (/biniaris|test|example\.com|@georgeyachts\.com|@georgw\.com/.test(nm) || exclude.has(e) || NOT_CLIENTS.test(e)) continue;
+    if (/biniaris|\btest\b|example\.com|@georgeyachts\.com|@georgw\.com/.test(nm) || exclude.has(e) || NOT_CLIENTS.test(e)) continue;
     if (s(r.request_type) === "travel_agent" || advisors.has(e)) continue;
     if (((r.booking ?? {}) as AnyRec).white_label === true) continue;
     const domain = e.split("@")[1] ?? "";
@@ -470,7 +471,8 @@ export async function loadNetwork(state: AfterSalesState, exclude: Set<string>, 
     // Only a name George set by hand helps here: the record's own first word
     // can be a surname ("Ms. Castonguay" read "Hey Castonguay,"). Generate
     // asks Gmail for the real first name (helm/salutation.ts).
-    const { salutation } = helmSalutation(r as never, { firstName: state.people[e]?.first_name?.trim() || null });
+    const pref = state.people[e]?.first_name?.trim() || null;
+    const salutation = pref ? `Hey ${pref},` : helmSalutation(r as never).salutation;
     out.push({
       key: `net:${s(r.id)}`, cabin_id: null, request_id: s(r.id), vessel: "", vessel_type: "",
       from: iso(r.dates_from), to: s(r.created_at).slice(0, 10), port_from: null, port_to: null, area: s(r.area) || null,

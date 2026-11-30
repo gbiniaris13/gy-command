@@ -13,6 +13,7 @@ import { checkAfterSales } from "@/lib/aftersales/validate";
 import { greetingFor, baseText } from "@/lib/aftersales/templates";
 import { readState, updateState, emailKey, TEST_INBOX } from "@/lib/aftersales/store";
 import { sendCard, CARD_KINDS } from "@/lib/aftersales/card";
+import { resolveGreetings } from "@/lib/aftersales/names";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -28,12 +29,34 @@ export async function GET(req: Request) {
   const days = Math.min(400, Math.max(1, Number(new URL(req.url).searchParams.get("days")) || 75));
   const cal = await buildCalendar({ horizonDays: days });
   const byKey = new Map([...cal.charters, ...cal.lost, ...cal.network].map((c) => [c.key, c]));
+  // The client network and the lost: show the greeting Generate will really
+  // use (the first name from Gmail, "Hey Annie," not "Hello,"; 30/11/2026).
+  // A name George set by hand already wins in the record greeting.
+  const named = new Map<string, string>();
+  try {
+    const who = cal.touches
+      .filter((t) => t.status !== "sent" && t.status !== "skipped" && t.person.name_source !== "george")
+      .map((t) => ({ t, c: byKey.get(t.charter_key) }))
+      .filter((x) => x.c && (x.c.lost || x.c.network) && x.c.request_id)
+      .map((x) => ({ email: x.t.person.email, request_id: x.c!.request_id! }));
+    for (const [e, s] of await resolveGreetings(who)) named.set(e, s);
+  } catch { /* the record's greeting */ }
   const touches = cal.touches.map((t) => {
     if (t.state?.body || t.status === "sent" || t.status === "skipped") return t;
     const c = byKey.get(t.charter_key);
     if (!c) return t;
     const variant = Math.max(0, c.people.findIndex((x) => x.email === t.person.email));
-    return { ...t, preview: baseText(t.kind, c, t.person, { problem_note: c.problem.note, variant, due: t.due }) };
+    let preview = baseText(t.kind, c, t.person, { problem_note: c.problem.note, variant, due: t.due });
+    let person = t.person;
+    const found = (c.lost || c.network) ? named.get(t.person.email) : undefined;
+    if (found) {
+      const lines = preview.body.split("\n");
+      lines[0] = found;
+      preview = { ...preview, body: lines.join("\n") };
+      const first = found.replace(/^(hey|hi|hello)\s*/i, "").replace(/,$/, "").trim();
+      if (first) person = { ...person, first_name: first };
+    }
+    return { ...t, person, preview };
   });
   return NextResponse.json({ ...cal, touches });
 }

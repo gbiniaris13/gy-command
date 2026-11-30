@@ -156,6 +156,11 @@ export default function NewHelmRequestPage() {
             Family booking (address as the {f.client_surname || "[Surname]"} Family)
           </label>
         )}
+        {!agent && !f.client_email.trim() && (
+          <p style={{ margin: "0 0 8px", fontSize: 12, color: "#8A6A1F" }}>
+            Χωρίς email δεν θα πάρει τις κάρτες των γιορτών (Lighthouse). Το αίτημα αποθηκεύεται κανονικά.
+          </p>
+        )}
         <div style={grid2}>
           <Input label={agent ? "Agent email" : "Email"} type="email" value={f.client_email} onChange={onEmailChange} placeholder="name@example.com" list="helm-contacts" />
           <datalist id="helm-contacts">
