@@ -20,6 +20,35 @@ import { clientTimezone, leadFacts, nextSendSlot, localDate, addDays, usBlackout
 import { readGmailByAddress, helmItems, timelineStats, trimForModel, type HelmMsg, type TimelineItem } from "./context";
 import { checkDraft, scenarioHint, deDash, greekInClientText, negativeInClientText, negativeFramingIn, inventedPeople, keepSecond, GREEK_RE, type CheckContext } from "./validate";
 
+// ── 30/11/2026: "Γιώργο, του μίλησες χθες" ─────────────────────────────────
+const CH_EL: Record<string, string> = { email: "email", whatsapp: "WhatsApp", imessage: "iMessage", call: "τηλέφωνο", voice_note: "φωνητικό", sms: "SMS" };
+function whenEl(day: string, today: string): string {
+  const d = Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${day}T12:00:00Z`)) / 86400000);
+  if (d <= 0) return "σήμερα";
+  if (d === 1) return "χθες";
+  if (d === 2) return "προχθές";
+  return `πριν από ${d} μέρες (${day.slice(8, 10)}/${day.slice(5, 7)})`;
+}
+export function lastContactLine(
+  items: { ts: string; direction: string; channel: string }[],
+  ticked: { done_at?: string | null; how?: string | null }[],
+  today: string,
+  tz: string,
+): { full: string; short: string } {
+  const loc = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: tz });
+  const outs = [
+    ...items.filter((i) => i.direction === "out").map((i) => ({ day: loc(i.ts), ch: i.channel })),
+    ...ticked.filter((s) => s.done_at).map((s) => ({ day: loc(s.done_at as string), ch: s.how || "email" })),
+  ];
+  const lastDay = outs.map((o) => o.day).sort().at(-1);
+  const lastIn = items.filter((i) => i.direction === "in").map((i) => ({ day: loc(i.ts), ch: i.channel })).sort((a, b) => a.day.localeCompare(b.day)).at(-1);
+  if (!lastDay) return { full: lastIn ? `Ο πελάτης σού έγραψε ${whenEl(lastIn.day, today)} (${CH_EL[lastIn.ch] ?? lastIn.ch}).` : "", short: "" };
+  const chans = Array.from(new Set(outs.filter((o) => o.day === lastDay).map((o) => CH_EL[o.ch] ?? o.ch)));
+  const short = `του μίλησες ${whenEl(lastDay, today)} (${chans.join(" και ")})`;
+  const inPart = lastIn ? ` Ο πελάτης σού έγραψε τελευταία φορά ${whenEl(lastIn.day, today)} (${CH_EL[lastIn.ch] ?? lastIn.ch}).` : " Ο πελάτης δεν έχει απαντήσει ακόμα.";
+  return { full: `Γιώργο, ${short}.${inPart}`, short };
+}
+
 // ── Playbook from disk ─────────────────────────────────────────────────────
 const PLAYBOOK_PATH = path.join(process.cwd(), ".claude", "skills", "yacht-followup", "SKILL.md");
 let cache: { mtime: number; text: string } | null = null;
@@ -166,6 +195,7 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
   const items = [...gm.items, ...helmItems(msgs)].sort((a, b) => a.ts.localeCompare(b.ts));
   const stats = timelineStats(items);
   const lastIn = [...items].reverse().find((i) => i.direction === "in");
+  const contactLine = lastContactLine(items, (pipeline.fu ?? []).filter((s) => s.done_at), today, tz);
 
   // 2) Deterministic facts.
   const isAgent = r.request_type === "travel_agent";
@@ -210,7 +240,7 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
   const dueForSlot = hint.code === "S6" && settings.client_followup_date ? settings.client_followup_date : nextDue < today ? today : nextDue;
   const weekendOk = facts.bucket === "ULTRA_SHORT";
   const emailSlot = nextSendSlot(dueForSlot, "email", tz, now.getTime(), weekendOk);
-  const forwardPlan = pending.slice(0, 5).map((s: FuStep) => ({ date: s.due, touch: s.touch ?? (s.kind === "bye" ? "permission_to_close" : "nudge"), anchor: s.anchor ?? "", kind: s.kind ?? "nudge" }));
+  const forwardPlan = pending.slice(0, 12).map((s: FuStep) => ({ date: s.due, touch: s.touch ?? (s.kind === "bye" ? "permission_to_close" : "nudge"), anchor: s.anchor ?? "", kind: s.kind ?? "nudge" }));
   const { list: yachts, amounts } = yachtsForModel(r.extraction);
   const budgetNums = (r.budget ?? "").match(/\d[\d,.]*/g)?.map((x) => x.replace(/[,.]/g, "")) ?? [];
 
@@ -241,6 +271,10 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
       scenario_hint: `${hint.code} ${hint.name}`, consecutive_unanswered: stats.consecutive_unanswered,
       ball: stats.ball, last_inbound_at: stats.last_inbound_at, last_outbound_at: stats.last_outbound_at,
       planned_touch_for_today: pending[0] ? { date: pending[0].due, touch_type: pending[0].touch ?? null, anchor: pending[0].anchor ?? null } : null,
+      // 30/11/2026: the day this touch will actually be sent (the plan has
+      // already moved past George's own latest contact).
+      write_for_date: stats.ball === "we_owe" ? today : (nextDue > today ? nextDue : today),
+      george_last_contact: contactLine.short || null,
       forward_plan: forwardPlan,
       ack_until: ackUntilForModel,
       greece_off_season_dates: !!(r.dates_from && ["11", "12", "01", "02", "03"].includes(r.dates_from.slice(5, 7))),
@@ -275,6 +309,7 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
 - If lead.whatsapp_imessage_visibility starts with "NOT READ", never write as if there were silence on every channel: no "it has been a while", no "I haven't heard from you", no recap of unanswered emails. Write something that is still right if they spoke yesterday on WhatsApp, and put in warnings_el: "Δεν βλέπω WhatsApp/iMessage: έλεγξε πριν στείλεις."
 - ACKNOWLEDGED: if the client's last message is only an acknowledgment ("thank you", "ok", "let me look at the email", "I'll talk to my wife"), George owes nothing: do not chase. Treat it like WAIT WHEN ASKED with a date about a week later (computed.ack_until if given).
 - WAIT WHEN ASKED: if the timeline shows the client is away until a time, or asked to wait, or George promised to come back on a date ("I'm in Cambodia for 12 days", "let's talk in January", "I'll wait until you're back"), do NOT propose a touch now. Set next_touch.channel = "none", explain in rationale_el, and put the right date in set_client_requested_followup_date (YYYY-MM-DD, the first sensible day after they are back or the promised day). Still write the email (and WhatsApp) for THAT day in next_touch.body so George can review it, written as if sent on that date.
+- Write next_touch for computed.write_for_date. If that day is later than today, the message must read right on THAT day: no "yesterday", no "this morning", and it builds on George's latest contact (computed.george_last_contact) instead of repeating it.
 - George works alone: never "my team", "our office", "my colleague", "my assistant".
 - No soft scarcity either ("calendars fill up", "secure your yacht now") unless real_urgency exists.
 - If the client asked a factual question (stabilisers, cabins, toys, a crew detail) and the answer is NOT in that yacht's own entry in yachts_proposed, do not guess: say you are confirming it with the captain and will come back the same day, and add a warnings_el line naming what George must check.
@@ -396,8 +431,12 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
   const s0 = hint.code === "S0";
   // When we owe an answer, or the client is talking now, the right moment is
   // today's next window, not the planned date.
-  const answerNow = ["S2", "S3", "S4", "S5"].includes(finalCode);
-  const slot = s0 ? null : nextSendSlot(waitUntil ?? (answerNow ? today : dueForSlot), channel, tz, now.getTime(), weekendOk);
+  // 30/11/2026: "today" only when the client is owed an answer. An engaged
+  // client who has just been written to (Abhinav: new proposal by email and
+  // WhatsApp yesterday) waits for the next date in the plan.
+  const answerNow = ["S2", "S3", "S4", "S5"].includes(finalCode) && stats.ball === "we_owe" && !acknowledged;
+  const planWait = !answerNow && !s0 && !waitUntil && nextDue > today ? nextDue : null;
+  const slot = s0 ? null : nextSendSlot(waitUntil ?? planWait ?? (answerNow ? today : dueForSlot), channel, tz, now.getTime(), weekendOk);
   const wholeText = `${nt.body ?? ""} ${lastIn?.text ?? ""}`;
   const humanTopic = /\b(discount|commission|rebate|contract|legal|lawyer|complain|refund|cancel)/i.test(wholeText);
   const requiresHuman = !!out.requires_human || finalCode === "S4" || hint.code === "S4" || humanTopic;
@@ -437,6 +476,7 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
   if (bl) warnings.push(`Σήμερα είναι ${bl} στις ΗΠΑ: καλύτερα να περιμένει.`);
   if (problems.length) warnings.push(`Έλεγχος κειμένου, θέλει το μάτι σου: ${problems.slice(0, 4).join("; ")}`);
   if (s0) warnings.unshift("Ο πελάτης ζήτησε να μην του ξαναγράψουμε ή είπε όχι. Δεν προτείνεται καμία επαφή.");
+  if (planWait) warnings.unshift(`Μην στείλεις σήμερα: ${contactLine.short}. Το επόμενο follow-up είναι ${planWait}. Το κείμενο είναι γραμμένο για εκείνη τη μέρα.`);
   if (waitUntil && !s0) warnings.unshift(!modelWait && ackUntil
     ? `Μην στείλεις σήμερα: ο πελάτης απάντησε ότι θα το δει. Δώσ' του χρόνο ως ${waitUntil}. Το κείμενο είναι γραμμένο για εκείνη τη μέρα.`
     : `Μην στείλεις σήμερα: από τη συζήτηση, η επόμενη επαφή πρέπει να γίνει ${waitUntil}. Το κείμενο είναι γραμμένο για εκείνη τη μέρα.`);
@@ -449,7 +489,9 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
   return {
     generated_at: nowIso,
     model,
-    snapshot_el: clean(out.snapshot_el),
+    // 30/11/2026: the first line says when George last spoke to them, on
+    // which channels, and when the client last wrote; then the model's read.
+    snapshot_el: [contactLine.full, clean(out.snapshot_el)].filter(Boolean).join("\n\n"),
     temperature: clean(out.temperature) || "cool",
     scenario: finalCode === (clean(out.scenario).match(/S\d+/)?.[0] ?? "") ? clean(out.scenario) : `${hint.code} ${hint.name}`,
     scenario_code: finalCode,
@@ -478,7 +520,7 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
       .slice(0, 2),
     forward_plan: forwardPlan,
     stage_change: out.stage_change ?? null,
-    set_client_requested_followup_date: waitUntil,
+    set_client_requested_followup_date: waitUntil ?? planWait,
     requires_human: requiresHuman,
     requires_human_reason_el: clean(out.requires_human_reason_el) || (requiresHuman ? "Έκπτωση, προμήθεια, συμβόλαιο ή παράπονο: αποφασίζεις εσύ." : ""),
     warnings_el: warnings,

@@ -203,3 +203,15 @@ test("invented crew names and conversations are caught", () => {
   const ctx2 = { yachtFacts: [{ name: "X", text: "led by captain panagiotis" }], knownText: "" };
   assert.deepEqual(inventedPeople("Captain Panagiotis will meet you at the quay.", ctx2), []);
 });
+
+import { lastContactLine } from "../../src/lib/helm/followup/engine.ts";
+test("the summary opens with when George last spoke to them", () => {
+  const items = [
+    { ts: "2026-11-28T20:56:58Z", direction: "in", channel: "whatsapp" },
+    { ts: "2026-11-29T14:48:00Z", direction: "out", channel: "email" },
+    { ts: "2026-11-29T14:50:30Z", direction: "out", channel: "whatsapp" },
+  ];
+  const l = lastContactLine(items, [], "2026-11-30", "America/Chicago");
+  assert.equal(l.full, "Γιώργο, του μίλησες χθες (email και WhatsApp). Ο πελάτης σού έγραψε τελευταία φορά προχθές (WhatsApp).");
+  assert.equal(lastContactLine([], [], "2026-11-30", "America/Chicago").full, "");
+});

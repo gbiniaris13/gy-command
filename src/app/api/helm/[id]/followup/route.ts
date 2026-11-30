@@ -19,6 +19,7 @@ import { generateFollowUp, inboundSince, type HelmRow } from "@/lib/helm/followu
 import { planGhosted, planNurture, clientTimezone } from "@/lib/helm/followup/calendar";
 import { gmailFetch } from "@/lib/google-api";
 import { readOutbox, writeOutbox, type OutboxItem } from "@/lib/helm/followup/outbox";
+import { autoReplan } from "@/lib/helm/followup/replan";
 
 export const runtime = "nodejs";
 export const maxDuration = 180; // Generate reads every thread, then the model may need a second pass (seen up to ~100 s)
@@ -218,8 +219,16 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   // "what George changes" report can compare it with what he sent. ─────────
   if (action === "generate") {
     try {
+      // 30/11/2026: the plan first follows the whole conversation (George's
+      // own email and WhatsApp of yesterday included), then the draft is
+      // written for the right day. Re-timing dates only; no text changes.
+      let row = r;
+      try {
+        const rp = await autoReplan(r as unknown as Parameters<typeof autoReplan>[0], { force: true });
+        if (rp.changed) row = (await getRequest(id)) ?? r;
+      } catch { /* the stored plan still works */ }
       const msgs0 = await getMessages(id);
-      const result = await generateFollowUp(r as unknown as HelmRow, msgs0, {
+      const result = await generateFollowUp(row as unknown as HelmRow, msgs0, {
         differentAngle: typeof body?.different_from === "string" ? body.different_from.slice(0, 600) : undefined,
       });
       try {

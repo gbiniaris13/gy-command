@@ -221,3 +221,28 @@ test("George's own date wins over an automatic one next to it", () => {
   assert.equal(r.fu[0].due, "2026-12-02");
   assert.ok(!r.fu.some((s) => s.due === "2026-12-01"));
 });
+
+// 30/11/2026, Abhinav Gupta: an "agreed day" of 30/11, but George sent a new
+// proposal by email and WhatsApp on 29/11. Nothing may come on 30/11; the
+// whole plan moves on and keeps its order and spacing.
+test("George's own contact yesterday outranks an agreed day: the plan moves on", () => {
+  const fu = [step("2026-11-30"), step("2026-12-02"), step("2027-01-06", { anchor: "US planning window opens" })];
+  const r = rescheduleFromConversation(fu, {
+    todayIso: "2026-11-30T11:00:00Z", tz: "America/Chicago", charterFrom: "2027-07-06", sentAtIso: "2026-11-10T08:00:00Z",
+    lastInboundAt: "2026-11-28T20:56:58Z", lastOutboundAt: "2026-11-29T14:50:30Z", hadInboundAfterFirstOut: true,
+    ball: "client_owes", clientFollowupDate: "2026-11-30", lastInboundNeedsReply: false,
+  });
+  const dues = r.fu.filter((s) => !s.done_at).map((s) => s.due);
+  assert.ok(dues[0] >= "2026-12-04", dues.join(","));
+  for (let i = 1; i < dues.length; i++) assert.ok(dues[i] > dues[i - 1], dues.join(","));
+  assert.ok(dues.includes("2027-01-06"), "market anchors stay");
+  assert.match(r.reason, /του μίλησες 2026-11-29/);
+});
+
+test("an answer the client is owed is still today, whatever George sent before", () => {
+  const r = rescheduleFromConversation([step("2026-12-10")], {
+    todayIso: "2026-11-30T11:00:00Z", tz: "America/New_York", charterFrom: "2027-07-03", sentAtIso: "2026-10-21T10:00:00Z",
+    lastInboundAt: "2026-11-30T09:00:00Z", lastOutboundAt: "2026-11-29T10:00:00Z", hadInboundAfterFirstOut: true, ball: "we_owe", clientFollowupDate: null,
+  });
+  assert.equal(r.fu[0].due, "2026-11-30");
+});

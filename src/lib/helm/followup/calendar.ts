@@ -459,7 +459,7 @@ const ACK_GAP: Record<Bucket, number> = { ULTRA_SHORT: 1, SHORT: 4, MEDIUM: 6, L
 
 const MIN_SPACING: Record<Bucket, number> = { ULTRA_SHORT: 1, SHORT: 2, MEDIUM: 3, LONG: 3, VERY_LONG: 3, UNKNOWN: 3 };
 
-const MIN_GAP: Record<Bucket, number> = { ULTRA_SHORT: 1, SHORT: 2, MEDIUM: 3, LONG: 5, VERY_LONG: 5, UNKNOWN: 3 };
+export const MIN_GAP: Record<Bucket, number> = { ULTRA_SHORT: 1, SHORT: 2, MEDIUM: 3, LONG: 5, VERY_LONG: 5, UNKNOWN: 3 };
 
 export function rescheduleFromConversation<T extends AnyStep>(fu: T[], f: ConversationFacts): { fu: AnyStep[]; reason: string; changed: boolean } {
   const today = localDate(Date.parse(f.todayIso), f.tz);
@@ -520,6 +520,21 @@ export function rescheduleFromConversation<T extends AnyStep>(fu: T[], f: Conver
     const floor = [today, lastOutDay ? addDays(lastOutDay, MIN_GAP[facts.bucket]) : today].sort().at(-1)!;
     auto = auto.map((s) => (s.due < floor ? { ...s, due: nextSendDay(floor, weekendOk) } : s));
     reason = lastOutDay ? `τελευταία δική σου επαφή ${lastOutDay}` : "";
+  }
+
+  // 30/11/2026, George (Abhinav Gupta: a new proposal by email and WhatsApp
+  // on 29/11, and the Helm still proposed a follow-up on 30/11 because an
+  // earlier "agreed day" outranked his contact): after ANY contact of
+  // George's, on any channel, nothing comes sooner than the research gap for
+  // this lead. The whole plan moves with it (the spacing below pushes the
+  // following steps on). Only an answer the client is owed stays "today".
+  const owesAnswer = f.ball === "we_owe" && f.lastInboundNeedsReply !== false;
+  if (lastOutDay && !owesAnswer) {
+    const contactFloor = nextSendDay(addDays(lastOutDay, MIN_GAP[facts.bucket]), weekendOk);
+    if (auto.some((s) => s.due < contactFloor)) {
+      auto = auto.map((s) => (s.due < contactFloor ? { ...s, due: contactFloor } : s));
+      reason = `${reason ? `${reason}. ` : ""}του μίλησες ${lastOutDay}: τίποτα πριν από ${contactFloor}`;
+    }
   }
 
   // Merge George's own dates back in, then make the order strict. An
