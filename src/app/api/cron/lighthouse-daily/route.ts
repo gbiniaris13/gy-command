@@ -60,7 +60,7 @@ async function handler() {
   const todayIso = cal.today;
   const tomorrowIso = addDays(todayIso, 1);
   const athens = new Date(new Date().toLocaleDateString("en-US", { timeZone: "Europe/Athens" }));
-  const byKey = new Map([...cal.charters, ...cal.lost].map((c) => [c.key, c]));
+  const byKey = new Map([...cal.charters, ...cal.lost, ...cal.network].map((c) => [c.key, c]));
   const textOf = (t) => {
     if (t.state?.body) return { subject: t.state.subject ?? "", body: t.state.body };
     const c = byKey.get(t.charter_key);
@@ -68,7 +68,14 @@ async function handler() {
     const variant = Math.max(0, c.people.findIndex((x) => x.email === t.person.email));
     return baseText(t.kind, c, t.person, { problem_note: c.problem.note, variant, due: t.due });
   };
-  const isLost = (t) => t.kind.startsWith("lost_");
+  // The lost notes and the client network's wishes (30/11/2026) read as one
+  // row each: a hundred cards on 17 December are one line, not a hundred.
+  const isLost = (t) => t.kind.startsWith("lost_") || t.wave === "network";
+  const waveSummary = (items) => {
+    const notes = items.filter((t) => t.kind.startsWith("lost_")).length;
+    const wishes = items.length - notes;
+    return [notes ? `οι χαμένοι, ${notes} σημειώματα` : "", wishes ? `όλο το δίκτυο πελατών, ${wishes} ${wishes === 1 ? "κάρτα" : "κάρτες"} (${[...new Set(items.filter((t) => !t.kind.startsWith("lost_")).map((t) => t.kind_el))].join(", ")})` : ""].filter(Boolean).join(" · ");
+  };
   const todayT = cal.touches.filter((t) => (t.status === "due" || t.status === "generated") && t.due <= todayIso);
   const waitingT = cal.touches.filter((t) => (t.status === "waiting" || t.status === "held") && t.due <= todayIso);
   const tomorrowT = cal.touches.filter((t) => t.status === "upcoming" && t.due === tomorrowIso);
@@ -136,7 +143,7 @@ async function handler() {
   };
   const waveCard = (items, when) => `
   <div style="background:${G.navy};border-radius:6px;padding:14px 16px;margin:0 0 12px;">
-    <p style="margin:0;font-family:Georgia,serif;font-size:15px;color:#ffffff;"><strong style="color:${G.gold};">Οι χαμένοι</strong> ${when === "today" ? "ΣΗΜΕΡΑ" : "αύριο"} · ${items.length} προσωπικά σημειώματα</p>
+    <p style="margin:0;font-family:Georgia,serif;font-size:15px;color:#ffffff;"><strong style="color:${G.gold};">${when === "today" ? "ΣΗΜΕΡΑ" : "Αύριο"}</strong> · ${esc(waveSummary(items))}</p>
     <p style="margin:4px 0 8px;font-size:12px;color:#97A5B2;">${esc(items.slice(0, 6).map((t) => t.person.first_name).join(", "))}${items.length > 6 ? "…" : ""}</p>
     <p style="margin:0;font-size:12px;"><a href="${LINK}" style="color:${G.gold};font-weight:bold;text-decoration:none;">Άνοιξε το Lighthouse &rarr;</a></p>
   </div>`;
@@ -179,7 +186,7 @@ async function handler() {
     const lostWeek = weekT.filter(isLost);
     sec("Η εβδομάδα μπροστά σου", [
       ...weekT.filter((t) => !isLost(t)).map((t) => line(`<strong style="color:${G.navy};">${esc(t.due.slice(5))}</strong> · ${esc(t.person.first_name)} · ${esc(t.kind_el)}`)),
-      ...(lostWeek.length ? [line(`Οι χαμένοι: ${lostWeek.length} σημειώματα αυτή την εβδομάδα`)] : []),
+      ...(lostWeek.length ? [line(`Αυτή την εβδομάδα: ${esc(waveSummary(lostWeek))}`)] : []),
     ]);
   }
 
@@ -187,7 +194,7 @@ async function handler() {
     const d = textOf(t);
     textParts.push(`ΣΗΜΕΡΑ: ${t.person.first_name}, ${t.kind_el}.${d ? ` Θέμα: ${d.subject}\n${d.body}` : ""}`);
   }
-  if (todayT.some(isLost)) textParts.push(`ΣΗΜΕΡΑ: οι χαμένοι, ${todayT.filter(isLost).length} σημειώματα.`);
+  if (todayT.some(isLost)) textParts.push(`ΣΗΜΕΡΑ: ${waveSummary(todayT.filter(isLost))}.`);
   for (const t of tomorrowT.filter((x) => !isLost(x))) textParts.push(`Αύριο: ${t.person.first_name}, ${t.kind_el}.`);
 
   const subject = todayT.length

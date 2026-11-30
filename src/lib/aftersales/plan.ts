@@ -21,7 +21,17 @@
 // such clients were missed on Thanksgiving 2026). Dates of birth and
 // countries also come from the Lighthouse's people (passports, overrides).
 // The old Lighthouse mass holidays are retired: one holiday letter a year,
-// per person, by country. Lost requests get only their notes, no holidays.
+// per person, by country.
+//
+// 2026-11-30, George: "Χρόνια πολλά, γιορτές που μπορούμε να στείλουμε, θα
+// παίρνουν όλοι. Και αυτοί που έχουμε κάνει lost. Όλοι. Των πελατών το
+// δίκτυο, όχι των travel agents." So the whole client network of the Helm
+// (lost, in conversation, never answered, new, every request with an email)
+// gets the wishes too: the Season's Greetings card every December, the
+// Thanksgiving card when we know they are American, the birthday card when
+// we know the date. Only wishes: no thank-you, no review, no next season.
+// Never a travel advisor (any request of theirs), never white label, never
+// a test. This replaces the 26/11 rule "lost and in negotiation: no card".
 //
 // Rules in code: never two messages to one person on the same day; the
 // keep-warm messages wait 14 days after anything else was sent to that
@@ -101,6 +111,9 @@ export type Charter = {
   via_advisor: boolean;
   white_label: boolean;
   people: Person[]; // adults with an email (or the advisor)
+  // The client network (30/11/2026): a Helm request that is not on a
+  // charter and not in the lost notes; key "net:<helm id>". Wishes only.
+  network?: { greeting: string; status: string; request_created: string; trade_hint: string | null };
   // Set only for a request that did not book (key "lost:<helm id>").
   lost?: { category: LostCategory; greeting: string; lost_at: string; request_created: string; dates_from: string | null; reason_text: string };
   problem: { on: boolean; note: string; at: string | null; resolved_at: string | null; overdue: boolean };
@@ -133,6 +146,12 @@ export type TouchView = {
   status: "due" | "upcoming" | "held" | "waiting" | "generated" | "sent" | "skipped";
   reason_el: string;
   state: TouchState | null;
+  // A wish to the client network (a lost or network person, not a charter):
+  // the Lighthouse shows these as one row per day with one send for all.
+  wave: "network" | null;
+  // An address that looks like a business (travel, tours, yachts...): never
+  // in "send all", George looks at it himself.
+  trade_hint: string | null;
 };
 
 type AnyRec = Record<string, unknown>;
@@ -353,8 +372,9 @@ export async function loadCharters(state: AfterSalesState, facts?: Facts): Promi
 /** Requests that did not book and can be written to again: lost, or open with
  *  no movement for 30 days. Never a travel advisor's request (that relationship
  *  is the advisor's), never white label, never someone who has booked since. */
-export async function loadLost(state: AfterSalesState, wonEmails: Set<string>): Promise<Charter[]> {
+export async function loadLost(state: AfterSalesState, wonEmails: Set<string>, facts?: Facts): Promise<Charter[]> {
   const db = createServiceClient();
+  const advisors = await advisorEmails();
   const { data } = await db
     .from("helm_requests")
     .select("id, status, request_type, lost_reason, client_email, client_name, client_surname, client_title, client_is_family, dates_from, area, created_at, last_activity_at, booking:extraction->booking")
@@ -372,8 +392,9 @@ export async function loadLost(state: AfterSalesState, wonEmails: Set<string>): 
   for (const r of rowsByEmail.values()) {
     const e = emailKey(s(r.client_email));
     const nm = `${s(r.client_name)} ${s(r.client_surname)} ${e}`.toLowerCase();
-    if (!e.includes("@") || /biniaris|test|example\.com/.test(nm) || wonEmails.has(e)) continue;
-    if (s(r.request_type) === "travel_agent") continue;
+    // Not clients (George, 30/11/2026): no wishes and no notes either.
+    if (!e.includes("@") || BROKEN_DOMAIN.test(e) || NOT_CLIENTS.test(e) || /biniaris|test|example\.com/.test(nm) || wonEmails.has(e)) continue;
+    if (s(r.request_type) === "travel_agent" || advisors.has(e)) continue;
     if (((r.booking ?? {}) as AnyRec).white_label === true) continue;
     const last = s(r.last_activity_at) || s(r.created_at);
     const stale = s(r.status) !== "lost";
@@ -381,9 +402,13 @@ export async function loadLost(state: AfterSalesState, wonEmails: Set<string>): 
     const category = lostCategory(s(r.lost_reason) || null, state.lost[s(r.id)]?.category ?? null);
     if (category === "scope") continue;
     const full = [s(r.client_name), s(r.client_surname)].filter(Boolean).join(" ");
-    const p: Person = { email: e, first_name: state.people[e]?.first_name?.trim() || firstNameOf(s(r.client_name)) || "there", name_source: state.people[e]?.first_name ? "george" : "record", full_name: full, role: "lead", dob: null, country: null };
+    const f = facts?.byEmail.get(e);
+    const p: Person = { email: e, first_name: state.people[e]?.first_name?.trim() || firstNameOf(s(r.client_name)) || "there", name_source: state.people[e]?.first_name ? "george" : "record", full_name: full, role: "lead", dob: f?.dob ?? null, country: f?.country ?? null };
     // 30/11/2026: first-name terms, never "Dear Ms." (helm/addressing.ts).
-    const { salutation } = helmSalutation(r as never, { firstName: p.first_name !== "there" ? p.first_name : null });
+    // Only a name George set by hand helps here: the record's own first word
+    // can be a surname ("Ms. Castonguay" read "Hey Castonguay,"). Generate
+    // asks Gmail for the real first name (helm/salutation.ts).
+    const { salutation } = helmSalutation(r as never, { firstName: state.people[e]?.first_name?.trim() || null });
     out.push({
       key: `lost:${s(r.id)}`, cabin_id: null, request_id: s(r.id), vessel: "", vessel_type: "",
       from: iso(r.dates_from), to: last.slice(0, 10), port_from: null, port_to: null, area: s(r.area) || null,
@@ -391,6 +416,84 @@ export async function loadLost(state: AfterSalesState, wonEmails: Set<string>): 
       problem: { on: false, note: "", at: null, resolved_at: null, overdue: false },
       lost: { category, greeting: salutation, lost_at: last.slice(0, 10), request_created: s(r.created_at).slice(0, 10), dates_from: iso(r.dates_from), reason_text: s(r.lost_reason) || state.lost[s(r.id)]?.reason_el || "" },
     });
+  }
+  return out;
+}
+
+/** Every address that ever wrote to us as a travel advisor: never a card. */
+async function advisorEmails(): Promise<Set<string>> {
+  const { data } = await createServiceClient().from("helm_requests").select("client_email").eq("request_type", "travel_agent").limit(2000);
+  return new Set(((data ?? []) as AnyRec[]).map((r) => emailKey(s(r.client_email))).filter((e) => e.includes("@")));
+}
+
+// George, 30/11/2026, on the six business-looking addresses: Nancy Williams
+// (globaltravelcollection.com) and Annie Castonguay (softvoyage.com, books for
+// her own party) are clients; "Όλα τα άλλα, όχι": no wishes to these four,
+// and "βγάλ' τους και από τα σημειώματα": no lost notes either.
+const NOT_CLIENTS = /@(nostosgreece\.com|tours-greece\.gr|yachtingsignals\.com|joinopulence\.com)$/i;
+const KNOWN_CLIENT_DOMAINS = new Set(["globaltravelcollection.com", "softvoyage.com"]);
+
+// A business address (a travel agency, a tour operator, a yacht company...)
+// filed as a direct client: kept, but out of "send all", George decides.
+const TRADE_DOMAIN = /travel|tours?\b|tours?-|voyage|yacht|charter|concierge|opulence|greece|hellas|dmc|holidays/i;
+// An address that cannot receive mail ("live.vom"): never written to.
+const BROKEN_DOMAIN = /\.(vom|con|cmo|comm|cpm)$/i;
+
+/** The client network (30/11/2026): every Helm request with an email that is
+ *  not on a charter and not already in the lost notes. Newest request per
+ *  person. Wishes only (networkTouches). */
+export async function loadNetwork(state: AfterSalesState, exclude: Set<string>, facts?: Facts): Promise<Charter[]> {
+  const db = createServiceClient();
+  const advisors = await advisorEmails();
+  const { data } = await db
+    .from("helm_requests")
+    .select("id, status, request_type, client_email, client_name, client_surname, client_title, client_is_family, dates_from, area, created_at, booking:extraction->booking")
+    .limit(2000);
+  const rowsByEmail = new Map<string, AnyRec>();
+  for (const r of (data ?? []) as AnyRec[]) {
+    const e = emailKey(s(r.client_email));
+    const cur = rowsByEmail.get(e);
+    if (!cur || s(r.created_at) > s(cur.created_at)) rowsByEmail.set(e, r);
+  }
+  const out: Charter[] = [];
+  for (const r of rowsByEmail.values()) {
+    const e = emailKey(s(r.client_email));
+    const nm = `${s(r.client_name)} ${s(r.client_surname)} ${e}`.toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) || BROKEN_DOMAIN.test(e)) continue;
+    if (/biniaris|test|example\.com|@georgeyachts\.com|@georgw\.com/.test(nm) || exclude.has(e) || NOT_CLIENTS.test(e)) continue;
+    if (s(r.request_type) === "travel_agent" || advisors.has(e)) continue;
+    if (((r.booking ?? {}) as AnyRec).white_label === true) continue;
+    const domain = e.split("@")[1] ?? "";
+    const f = facts?.byEmail.get(e);
+    const full = [s(r.client_name), s(r.client_surname)].filter(Boolean).join(" ");
+    const p: Person = { email: e, first_name: state.people[e]?.first_name?.trim() || firstNameOf(s(r.client_name)) || "there", name_source: state.people[e]?.first_name ? "george" : "record", full_name: full, role: "lead", dob: f?.dob ?? null, country: f?.country ?? null };
+    // Only a name George set by hand helps here: the record's own first word
+    // can be a surname ("Ms. Castonguay" read "Hey Castonguay,"). Generate
+    // asks Gmail for the real first name (helm/salutation.ts).
+    const { salutation } = helmSalutation(r as never, { firstName: state.people[e]?.first_name?.trim() || null });
+    out.push({
+      key: `net:${s(r.id)}`, cabin_id: null, request_id: s(r.id), vessel: "", vessel_type: "",
+      from: iso(r.dates_from), to: s(r.created_at).slice(0, 10), port_from: null, port_to: null, area: s(r.area) || null,
+      lead_email: e, lead_first_name: p.first_name, via_advisor: false, white_label: false, people: [p],
+      problem: { on: false, note: "", at: null, resolved_at: null, overdue: false },
+      network: { greeting: salutation, status: s(r.status), request_created: s(r.created_at).slice(0, 10), trade_hint: TRADE_DOMAIN.test(domain) ? domain : null },
+    });
+  }
+  return out;
+}
+
+/** The wishes for someone in the client network (a lost or network person):
+ *  Season's Greetings every December for everyone; Thanksgiving only when we
+ *  know they are American (no guessing for the network); the birthday when
+ *  the Lighthouse knows the date. */
+export function networkTouches(c: Charter, years: number[]): Raw[] {
+  const p = c.people[0];
+  if (!p) return [];
+  const out: Raw[] = [];
+  for (const y of years) {
+    out.push({ kind: "season", person: p, due: `${y}-12-17`, expires: `${y}-12-23` });
+    if (p.country === "US") out.push({ kind: "holiday", person: p, due: addDays(thanksgiving(y), -3), expires: thanksgiving(y) });
+    if (p.dob) { const d = sameDayInYear(p.dob, y); out.push({ kind: "birthday", person: p, due: d, expires: addDays(d, 1) }); }
   }
   return out;
 }
@@ -435,9 +538,10 @@ export function lostTouches(c: Charter): Raw[] {
 type Raw = { kind: Kind; person: Person; due: string; expires: string };
 
 export function rawTouches(c: Charter, today: string): Raw[] {
-  if (c.lost) return lostTouches(c);
-  const out: Raw[] = [];
   const years = [Number(today.slice(0, 4)), Number(today.slice(0, 4)) + 1];
+  if (c.lost) return [...lostTouches(c), ...networkTouches(c, years)];
+  if (c.network) return networkTouches(c, years);
+  const out: Raw[] = [];
   for (const p of c.people) {
     if (p.role === "advisor") {
       out.push({ kind: "advisor_report", person: p, due: addDays(c.to, 7), expires: addDays(c.to, 21) });
@@ -494,6 +598,7 @@ export async function buildCalendar(opts: { horizonDays?: number; state?: AfterS
   mode: "test" | "live";
   charters: Charter[];
   lost: Charter[];
+  network: Charter[];
   touches: TouchView[];
 }> {
   const state = opts.state ?? (await readState());
@@ -504,7 +609,8 @@ export async function buildCalendar(opts: { horizonDays?: number; state?: AfterS
   const facts = await lighthouseFacts();
   const charters = await loadCharters(state, facts);
   const wonEmails = new Set(charters.flatMap((c) => c.people.map((p) => p.email)));
-  const lost = await loadLost(state, wonEmails);
+  const lost = await loadLost(state, wonEmails, facts);
+  const network = await loadNetwork(state, new Set([...wonEmails, ...lost.map((l) => l.lead_email ?? "")]), facts);
 
   // Last sent date per person (from what George sent through After sales).
   const lastSent = new Map<string, string>();
@@ -528,7 +634,7 @@ export async function buildCalendar(opts: { horizonDays?: number; state?: AfterS
 
   const views: TouchView[] = [];
   const seenYearly = new Set<string>();
-  for (const c of [...charters, ...lost]) {
+  for (const c of [...charters, ...lost, ...network]) {
     for (const r of rawTouches(c, today)) {
       if (r.expires < addDays(today, -30) || r.due > horizon) continue;
       const id = touchId(c, r);
@@ -553,7 +659,11 @@ export async function buildCalendar(opts: { horizonDays?: number; state?: AfterS
       else if (r.due > today) { status = "upcoming"; }
       else if (st?.status === "generated") { status = "generated"; reason = "έτοιμο, περιμένει το Send σου"; }
       else { status = "due"; }
-      views.push({ id, kind: r.kind, kind_el: KIND_EL[r.kind], charter_key: c.key, vessel: c.vessel, person: r.person, due: r.due, expires: r.expires, status, reason_el: reason, state: st });
+      const toNetwork = !!(c.lost || c.network) && !r.kind.startsWith("lost_");
+      const dom = r.person.email.split("@")[1] ?? "";
+      const trade = toNetwork && TRADE_DOMAIN.test(dom) && !KNOWN_CLIENT_DOMAINS.has(dom) ? dom : null;
+      if (trade && ["due", "generated", "upcoming"].includes(status)) reason = `μοιάζει με επαγγελματική διεύθυνση (${trade}): στείλε μόνο αν είναι πελάτης`;
+      views.push({ id, kind: r.kind, kind_el: KIND_EL[r.kind], charter_key: c.key, vessel: c.vessel, person: r.person, due: r.due, expires: r.expires, status, reason_el: reason, state: st, wave: toNetwork ? "network" : null, trade_hint: trade });
     }
   }
 
@@ -579,5 +689,5 @@ export async function buildCalendar(opts: { horizonDays?: number; state?: AfterS
   }
 
   views.sort((a, b) => a.due.localeCompare(b.due) || PRIORITY[a.kind] - PRIORITY[b.kind]);
-  return { today, mode: state.mode, charters, lost, touches: views };
+  return { today, mode: state.mode, charters, lost, network, touches: views };
 }

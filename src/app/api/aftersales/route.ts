@@ -27,7 +27,7 @@ export async function GET(req: Request) {
   // text it will start from, so George can read it before its day.
   const days = Math.min(400, Math.max(1, Number(new URL(req.url).searchParams.get("days")) || 75));
   const cal = await buildCalendar({ horizonDays: days });
-  const byKey = new Map([...cal.charters, ...cal.lost].map((c) => [c.key, c]));
+  const byKey = new Map([...cal.charters, ...cal.lost, ...cal.network].map((c) => [c.key, c]));
   const touches = cal.touches.map((t) => {
     if (t.state?.body || t.status === "sent" || t.status === "skipped") return t;
     const c = byKey.get(t.charter_key);
@@ -91,7 +91,7 @@ export async function POST(req: Request) {
   const cal = await buildCalendar({ horizonDays: 75, state });
   const t = cal.touches.find((x) => x.id === b.id);
   if (!t) return NextResponse.json({ error: "Δεν βρέθηκε αυτό το μήνυμα (ίσως έληξε ή άλλαξε η ναύλωση)." }, { status: 404 });
-  const c = [...cal.charters, ...cal.lost].find((x) => x.key === t.charter_key)!;
+  const c = [...cal.charters, ...cal.lost, ...cal.network].find((x) => x.key === t.charter_key)!;
 
   if (b.action === "skip" || b.action === "unskip") {
     await updateState((s) => {

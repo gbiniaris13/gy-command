@@ -16,6 +16,8 @@ import { baseText, greetingFor } from "./templates";
 import { checkAfterSales } from "./validate";
 import { addDays, athensToday, daysBetween } from "./dates";
 import { ungrounded, tooSimilar } from "./grounding";
+import { createServiceClient } from "@/lib/supabase-server";
+import { friendlySalutation } from "@/lib/helm/salutation";
 
 const PLAYBOOK_PATH = path.join(process.cwd(), ".claude", "skills", "after-sales", "SKILL.md");
 let cache: { mtime: number; text: string } | null = null;
@@ -41,9 +43,30 @@ export async function generateTouch(kind: Kind, c: Charter, p: Person, opts: { s
   // A different wording per person of the charter, so a family never gets
   // six copies of one letter (26/11/2026).
   const variant = Math.max(0, c.people.findIndex((x) => x.email === p.email));
-  const base = baseText(kind, c, p, { problem_note: c.problem.note, variant, due: opts.due });
+  let base = baseText(kind, c, p, { problem_note: c.problem.note, variant, due: opts.due });
   const siblings = (opts.siblings ?? []).filter((s) => s.body);
-  const greeting = greetingFor(kind, p, c);
+  let greeting = greetingFor(kind, p, c);
+  // A request that did not book: many carry only "Ms. Castonguay", her emails
+  // are signed "Annie Castonguay" (30/11/2026). The Helm's own resolver reads
+  // the Gmail metadata for the first name and George's Hey/Hi/Hello, so the
+  // card opens "Hey Annie," and never with a surname. A name George set by
+  // hand in the Lighthouse always wins.
+  if ((c.lost || c.network) && c.request_id && p.name_source !== "george") {
+    try {
+      const { data: row } = await createServiceClient()
+        .from("helm_requests")
+        .select("request_type, client_name, client_title, client_surname, client_is_family, client_email")
+        .eq("id", c.request_id)
+        .maybeSingle();
+      if (row) {
+        const { salutation } = await friendlySalutation(row as never);
+        if (salutation && salutation !== greeting) {
+          const lines = base.body.split("\n");
+          if (lines[0] === greeting) { lines[0] = salutation; base = { ...base, body: lines.join("\n") }; greeting = salutation; }
+        }
+      }
+    } catch { /* the record's greeting */ }
+  }
   const model = process.env.AFTERSALES_AI_MODEL || process.env.FOLLOWUP_AI_MODEL || process.env.AI_MODEL || "gemini-2.5-flash";
   const now = new Date().toISOString();
 
@@ -52,7 +75,7 @@ export async function generateTouch(kind: Kind, c: Charter, p: Person, opts: { s
   let recent: Generated["recent_inbound"] = null;
   try {
     // A lost request: the conversation starts with the request, not the charter.
-    const since = c.lost ? addDays(c.lost.request_created, -2) : addDays(c.from ?? c.to, -120);
+    const since = c.lost ? addDays(c.lost.request_created, -2) : c.network ? addDays(c.network.request_created, -2) : addDays(c.from ?? c.to, -120);
     const gm = await readGmailByAddress([p.email], `${since}T00:00:00Z`, 25);
     conversation = gm.items
       .sort((a, b) => a.ts.localeCompare(b.ts))
@@ -104,7 +127,11 @@ export async function generateTouch(kind: Kind, c: Charter, p: Person, opts: { s
   // the hand-written wording goes as it is (26/11/2026: rewording for its own
   // sake made one letter choppy). The model writes only when it has material.
   const said = conversation.some((m) => m.dir === "guest wrote" && m.text.trim().length > 40);
-  if (said) try {
+  // A wish to the client network (a lost request, a lead still talking)
+  // stays the hand-written card: no detail from a sales conversation goes
+  // into a holiday card (30/11/2026).
+  const networkWish = !!(c.lost || c.network) && ["season", "holiday", "birthday"].includes(kind);
+  if (said && !networkWish) try {
     const raw = await aiChat(system, user, { maxTokens: 8192, temperature: 0.5, model });
     let d = clean(parseLooseJson(raw) as { subject?: string; body?: string });
     problems = [...checkAfterSales(kind, d, expect), ...extraChecks(d)];

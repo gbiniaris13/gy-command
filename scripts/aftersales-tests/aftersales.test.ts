@@ -154,3 +154,47 @@ test("lost: every text passes the rules, and the season word follows the month",
     }
   }
 });
+
+// 30/11/2026, George: the whole client network gets the wishes, lost included.
+import { rawTouches, networkTouches } from "../../src/lib/aftersales/plan";
+const netCharter = (country: string | null, dob: string | null = null): Charter => ({
+  ...charter, key: "net:r7", vessel: "", from: null, to: "2026-10-01", area: null, problem: { on: false, note: "", at: null, resolved_at: null, overdue: false },
+  people: [{ ...lead, email: "annie@x.com", first_name: "Annie", full_name: "Annie Hall", country, dob }],
+  network: { greeting: "Hi Annie,", status: "in_conversation", request_created: "2026-10-01", trade_hint: null },
+});
+
+test("network: Season's Greetings every December for everyone, Thanksgiving only when American, nothing to sell", () => {
+  const r = (c: Charter) => rawTouches(c, "2026-11-30").map((x) => [x.kind, x.due]);
+  assert.deepEqual(r(netCharter(null)), [["season", "2026-12-17"], ["season", "2027-12-17"]]);
+  assert.deepEqual(r(netCharter("GR")), [["season", "2026-12-17"], ["season", "2027-12-17"]]);
+  assert.deepEqual(r(netCharter("US")), [["season", "2026-12-17"], ["holiday", "2026-11-23"], ["season", "2027-12-17"], ["holiday", "2027-11-22"]]);
+  assert.ok(r(netCharter(null, "1980-03-09")).some(([k, d]) => k === "birthday" && d === "2027-03-09"));
+});
+
+test("lost: the notes stay, and the wishes come too", () => {
+  const kinds = rawTouches(lostCharter("silence", "2026-09-20"), "2026-11-30").map((x) => x.kind);
+  assert.ok(kinds.includes("lost_silence") && kinds.includes("season"));
+  assert.ok(!kinds.includes("thank_you") && !kinds.includes("review") && !kinds.includes("next_season"));
+});
+
+test("network: the cards keep the Helm greeting, pass the rules, never name a yacht", () => {
+  for (const c of [netCharter("US"), { ...lostCharter("budget", "2026-08-10"), people: [{ ...lead, email: "anna@x.com", first_name: "Anna", full_name: "Anna Smith", country: "US" }] }]) {
+    const p = c.people[0];
+    const greeting = c.network?.greeting ?? c.lost!.greeting;
+    for (const k of ["season", "holiday"] as Kind[]) {
+      const d = baseText(k, c, p, { due: k === "season" ? "2026-12-17" : "2027-11-22" });
+      assert.equal(d.body.split("\n")[0], greeting);
+      assert.deepEqual(checkAfterSales(k, d, { greeting, fullName: p.full_name }), [], `${k} ${c.key}`);
+      assert.ok(!/aboard|the yacht|EFFIE/i.test(d.body), `${k} names a yacht`);
+    }
+  }
+});
+
+test("network: strangers do not all get one text", () => {
+  const bodies = new Set(["a@x.com", "b@y.com", "c@z.com", "d@w.com", "e@v.com", "f@u.com", "g@t.com"].map((e) => {
+    const c = netCharter(null); c.people = [{ ...c.people[0], email: e }];
+    return baseText("season", c, c.people[0], { due: "2026-12-17" }).body.split("\n\n").slice(1, 3).join("|");
+  }));
+  assert.ok(bodies.size >= 3, `only ${bodies.size} wordings`);
+});
+void networkTouches;

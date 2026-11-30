@@ -152,10 +152,13 @@ export async function buildMorningBrief(): Promise<{ subject: string; text: stri
   if (!lhFresh?.html_inner) try {
     const cal = await buildAfterSalesCalendar({ horizonDays: 1 });
     const due = cal.touches.filter((t) => t.status === "due" || t.status === "generated");
-    const asItems: { text: string; html?: string }[] = due.slice(0, 15).map((t) => ({
+    // The client network's cards (30/11/2026) are one line, not a hundred.
+    const wave = due.filter((t) => t.wave === "network");
+    const asItems: { text: string; html?: string }[] = due.filter((t) => t.wave !== "network").slice(0, 15).map((t) => ({
       text: `${t.kind_el}: ${t.person.first_name} (${t.vessel}).`,
       html: `${esc(t.kind_el)}: <b>${esc(t.person.first_name)}</b> · ${esc(t.vessel)} · ${link(`${BASE}/dashboard/lighthouse`, "άνοιξε το Lighthouse και πάτα Generate")}`,
     }));
+    if (wave.length) asItems.push({ text: `Όλο το δίκτυο πελατών: ${wave.length} κάρτες.`, html: `Όλο το δίκτυο πελατών: <b>${wave.length}</b> κάρτες · ${link(`${BASE}/dashboard/lighthouse`, "άνοιξε το Lighthouse")}` });
     for (const c of cal.charters.filter((x) => x.problem.overdue)) {
       asItems.push({ text: `${c.vessel}: «Κάτι πήγε στραβά» περιμένει πάνω από 10 μέρες. Όταν λυθεί, πάτα «Λύθηκε».`, html: `<b>${esc(c.vessel)}</b>: «Κάτι πήγε στραβά» περιμένει πάνω από 10 μέρες · ${link(`${BASE}/dashboard/lighthouse`, "Λύθηκε;")}` });
     }

@@ -11,6 +11,7 @@ import { GOOGLE_REVIEW_LINK } from "./plan";
 export function greetingFor(kind: Kind, p: Person, c?: Charter): string {
   // A request that did not book keeps the greeting George used in that thread.
   if (c?.lost) return c.lost.greeting;
+  if (c?.network) return c.network.greeting;
   const warm: Kind[] = ["thank_you", "review", "review_after_problem", "birthday", "advisor_report"];
   return `${warm.includes(kind) ? "Hey" : "Dear"} ${p.first_name},`;
 }
@@ -38,7 +39,9 @@ const pick = <T,>(arr: T[], n: number, k = 0): T => arr[(n + k * Math.floor(n / 
 export function baseText(kind: Kind, c: Charter, p: Person, extra: { problem_note?: string; variant?: number; due?: string } = {}): { subject: string; body: string } {
   const g = greetingFor(kind, p, c);
   const v = c.vessel;
-  const n = extra.variant ?? 0;
+  // The client network are strangers to one another: the wording turns on the
+  // address, so the cards are not all one text (30/11/2026).
+  const n = c.lost || c.network ? [...p.email].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % 6 : extra.variant ?? 0;
   // A note in January speaks of "this summer", one in September of "next summer".
   const summer = extra.due && Number(extra.due.slice(5, 7)) >= 7 ? "next summer" : "this summer";
   switch (kind) {
@@ -136,6 +139,19 @@ export function baseText(kind: Kind, c: Charter, p: Person, extra: { problem_not
         ].join("\n\n"),
       };
     case "holiday": {
+      // The client network (30/11/2026): an American who wrote to us but has
+      // not sailed with us. Only the wish: no yacht, no week, nothing to sell.
+      if (c.lost || c.network) {
+        return {
+          subject: "A note of thanks",
+          body: [
+            g,
+            `Thanksgiving is not a holiday we keep in Greece, but I have come to love the idea of a day set aside simply for gratitude. ${pick([`This year, I am grateful for everyone who wrote to me about Greece, and you are one of them.`, `This year, I am grateful for the people who trusted me with their plans for Greece, you among them.`, `This year, I am grateful for every conversation about Greece, and ours is one of them.`], n)}`,
+            pick([`Wishing you and everyone at your table a warm Thanksgiving, and a peaceful end to the year.`, `Wishing you a warm Thanksgiving with the people you love, and a peaceful end to the year.`, `Wishing you and everyone around your table a warm Thanksgiving, and a peaceful end to the year.`], n, 2),
+            `George`,
+          ].join("\n\n"),
+        };
+      }
       // A client whose charter is still ahead (signed for next summer): the
       // letter looks forward to the week instead of back on it (25/11/2026).
       const today = extra.due ?? new Date().toISOString().slice(0, 10);

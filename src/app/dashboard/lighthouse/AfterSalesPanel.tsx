@@ -8,7 +8,7 @@
 // charters with "Κάτι πήγε στραβά"; then the year ahead, every message
 // readable before its day. Nothing leaves without George pressing Send.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const GOLD = "#DAA110";
 const CARD = "rounded-2xl border border-white/10 bg-deep-space/60 p-4";
@@ -67,6 +67,9 @@ export default function AfterSalesPanel({ departures = [], noCountry = 0, onPeop
   const [drafts, setDrafts] = useState({});
   const [open, setOpen] = useState(null);
   const [showDone, setShowDone] = useState(false);
+  // "Στείλε όλες" for the client network's cards (30/11/2026).
+  const [batch, setBatch] = useState(null);
+  const stopRef = useRef(false);
 
   const load = useCallback(async () => {
     try {
@@ -95,7 +98,12 @@ export default function AfterSalesPanel({ departures = [], noCountry = 0, onPeop
     }
   }, []);
 
-  const today = useMemo(() => (cal?.touches ?? []).filter((t) => ["due", "generated", "waiting", "held"].includes(t.status) && t.due <= cal.today), [cal]);
+  const todayAll = useMemo(() => (cal?.touches ?? []).filter((t) => ["due", "generated", "waiting", "held"].includes(t.status) && t.due <= cal.today), [cal]);
+  // The client network's cards of the day (30/11/2026): one block with one
+  // send for all. An address that looks like a business stays a row of its
+  // own, so George sends it only if it is a client.
+  const netToday = useMemo(() => todayAll.filter((t) => t.wave === "network" && !t.trade_hint && (t.status === "due" || t.status === "generated")), [todayAll]);
+  const today = useMemo(() => todayAll.filter((t) => !netToday.includes(t)), [todayAll, netToday]);
 
   // The year ahead, in order: messages, departures, and the lost waves as one
   // row per day (seventy notes on 12 January read as one line, not seventy).
@@ -105,10 +113,13 @@ export default function AfterSalesPanel({ departures = [], noCountry = 0, onPeop
     const waves = new Map();
     for (const t of cal.touches) {
       if (!(t.status === "upcoming" || ((t.status === "waiting" || t.status === "held") && t.due > cal.today))) continue;
-      if (t.kind.startsWith("lost_")) {
-        const w = waves.get(t.due) ?? { type: "wave", date: t.due, items: [] };
+      // The lost notes and the client network's cards: one row per day each.
+      const group = t.kind.startsWith("lost_") ? "lost" : t.wave === "network" ? "network" : null;
+      if (group) {
+        const wk = `${group}|${t.due}`;
+        const w = waves.get(wk) ?? { type: "wave", group, date: t.due, items: [] };
         w.items.push(t);
-        waves.set(t.due, w);
+        waves.set(wk, w);
       } else evs.push({ type: "touch", date: t.due, t });
     }
     evs.push(...waves.values());
@@ -179,7 +190,87 @@ export default function AfterSalesPanel({ departures = [], noCountry = 0, onPeop
     if (await post({ action: "mode", mode: m }, "mode")) await load();
   }
 
-  const charterOf = (key) => [...(cal?.charters ?? []), ...(cal?.lost ?? [])].find((c) => c.key === key);
+  const charterOf = (key) => [...(cal?.charters ?? []), ...(cal?.lost ?? []), ...(cal?.network ?? [])].find((c) => c.key === key);
+
+  // One card after another, each Generate (the hand-written card, no AI for
+  // the network) then Send, a few seconds apart. Live mode only: in test
+  // mode every send would land in George's inbox.
+  async function sendAll(list) {
+    if (cal?.mode !== "live") { setErr("«Στείλε όλες» δουλεύει μόνο σε ζωντανή λειτουργία. Δοκίμασε πρώτα με «Δοκιμή σε μένα»."); return; }
+    if (!window.confirm(`Να σταλούν τώρα ${list.length} κάρτες, μία μία, από το Gmail σου; Παίρνει περίπου ${Math.ceil((list.length * 6) / 60)} λεπτά. Μην κλείσεις τη σελίδα.`)) return;
+    stopRef.current = false;
+    setErr(null); setFlash(null);
+    const st = { total: list.length, sent: 0, failed: [] };
+    setBatch({ ...st });
+    for (const t of list) {
+      if (stopRef.current) break;
+      try {
+        const g = await fetch("/api/aftersales", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "generate", id: t.id }) }).then((r) => r.json());
+        if (!g?.generated) throw new Error(g?.error || "δεν γράφτηκε");
+        const r = await fetch("/api/aftersales", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "send", id: t.id, subject: g.generated.subject, body: g.generated.body }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.ok) throw new Error(j.error || `${r.status}`);
+        st.sent++;
+      } catch (e) {
+        st.failed.push(`${t.person.first_name} (${t.person.email}): ${e.message}`);
+      }
+      setBatch({ ...st, failed: [...st.failed] });
+      await new Promise((res) => setTimeout(res, 4000));
+    }
+    setBatch({ ...st, failed: [...st.failed], finished: true });
+    await load();
+  }
+  async function testOne(t) {
+    const g = await post({ action: "generate", id: t.id }, "net-test");
+    if (!g?.generated) return;
+    const j = await post({ action: "send", id: t.id, subject: g.generated.subject, body: g.generated.body, test: true }, "net-test");
+    if (j?.ok) { setFlash(`Δοκιμή: ήρθε σε σένα (${j.sent_to}), η κάρτα του/της ${t.person.first_name}. Το κανονικό μένει ανοιχτό.`); await load(); }
+  }
+  const renderNetwork = () => {
+    if (!netToday.length && !batch) return null;
+    const kinds = [...new Set(netToday.map((t) => t.kind_el))].join(", ");
+    const sample = netToday[0];
+    return (
+      <div key="net-today" className={CARD}>
+        <div className="flex flex-wrap items-center gap-4">
+          <DateBlock iso={cal.today} />
+          <div className="min-w-0 flex-1">
+            <p className="text-[15px] font-semibold text-soft-white">Όλο το δίκτυο πελατών · {netToday.length} {netToday.length === 1 ? "κάρτα" : "κάρτες"}</p>
+            <p className="mt-0.5 text-sm text-muted-blue">{kinds} · χαμένοι, σε συζήτηση, χωρίς απάντηση, νέα αιτήματα · ποτέ advisors</p>
+          </div>
+          <button className={BTN_GHOST} onClick={() => setOpen(open === "net-today" ? null : "net-today")}>{open === "net-today" ? "Κλείσε" : "Ποιοι"}</button>
+        </div>
+        {sample && <Preview text={sample.preview} kind={sample.kind} />}
+        {sample && <p className="mt-2 text-xs text-muted-blue">Παράδειγμα: η κάρτα του/της {sample.person.first_name}. Κάθε άνθρωπος παίρνει το δικό του όνομα, με λίγο διαφορετική διατύπωση.</p>}
+        {open === "net-today" && (
+          <div className="mt-3 space-y-1 border-t border-white/10 pt-3">
+            {netToday.map((t) => (
+              <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-blue">
+                <span>{nameOf(t.person)} · {t.kind_el} · {t.person.email}</span>
+                <button className="text-xs underline decoration-white/20 underline-offset-2 hover:text-soft-white" disabled={!!batch && !batch.finished} onClick={() => skip(t)}>Παράλειψε</button>
+              </div>
+            ))}
+          </div>
+        )}
+        {batch && (
+          <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-sm text-soft-white">
+            {batch.finished ? "Τέλος" : "Στέλνεται"}: {batch.sent} από {batch.total}{batch.failed.length ? ` · ${batch.failed.length} δεν στάλθηκαν` : ""}
+            {batch.failed.map((f) => <p key={f} className="mt-1 text-xs text-hot-red">{f}</p>)}
+          </div>
+        )}
+        <div className="mt-3 flex flex-wrap justify-end gap-2">
+          {sample && <button className={BTN_GHOST} disabled={busy === "net-test" || (!!batch && !batch.finished)} onClick={() => testOne(sample)} title="Έρχεται μόνο σε σένα, για να τη δεις όπως θα τη δει ο πελάτης">Δοκιμή σε μένα</button>}
+          {batch && !batch.finished ? (
+            <button className={BTN_GHOST} onClick={() => { stopRef.current = true; }}>Σταμάτα</button>
+          ) : netToday.length ? (
+            <button className={BTN_GOLD} style={{ background: GOLD }} disabled={cal.mode !== "live"} onClick={() => sendAll(netToday)} title={cal.mode !== "live" ? "Μόνο σε ζωντανή λειτουργία" : ""}>
+              Στείλε όλες ({netToday.length})
+            </button>
+          ) : null}
+        </div>
+      </div>
+    );
+  };
 
   // A plain render function, not a nested component: a nested component would
   // remount on every keystroke and the text box would lose focus.
@@ -202,6 +293,7 @@ export default function AfterSalesPanel({ departures = [], noCountry = 0, onPeop
               {c?.lost?.reason_text ? ` · ${c.lost.reason_text.replace(/^\[[a-z]+\]\s*/, "")}` : ""}
             </p>
             <p className="text-xs text-muted-blue/70">{t.person.email}</p>
+            {t.trade_hint && <p className="mt-1 text-xs text-amber">{t.reason_el}</p>}
           </div>
           {t.status === "waiting" || t.status === "held" ? (
             <Chip tone="warn">{t.reason_el}</Chip>
@@ -260,7 +352,7 @@ export default function AfterSalesPanel({ departures = [], noCountry = 0, onPeop
   // Only clients get the holiday letter, so only a client without a country
   // matters here (the Lighthouse's own count includes every lead).
   const clientsNoCountry = cal.charters.flatMap((c) => c.people).filter((p) => p.role !== "advisor" && !p.country);
-  const actionable = today.filter((t) => t.status === "due" || t.status === "generated").length;
+  const actionable = today.filter((t) => t.status === "due" || t.status === "generated").length + netToday.length;
 
   return (
     <div className="space-y-2.5">
@@ -280,7 +372,8 @@ export default function AfterSalesPanel({ departures = [], noCountry = 0, onPeop
 
       {/* Today */}
       <p className="pt-2 text-[11px] font-bold uppercase tracking-[3px]" style={{ color: GOLD }}>Σήμερα · {actionable}</p>
-      {today.length === 0 && <div className={CARD}><p className="text-sm text-muted-blue">Τίποτα για σήμερα.</p></div>}
+      {today.length === 0 && !netToday.length && !batch && <div className={CARD}><p className="text-sm text-muted-blue">Τίποτα για σήμερα.</p></div>}
+      {renderNetwork()}
       {today.map((t) => renderToday(t))}
 
       {/* Charters: the one switch that stops the review ask */}
@@ -343,7 +436,7 @@ export default function AfterSalesPanel({ departures = [], noCountry = 0, onPeop
           );
         }
         if (ev.type === "wave") {
-          const k = "w" + ev.date;
+          const k = "w" + ev.group + ev.date;
           const counts = {};
           for (const t of ev.items) counts[t.kind_el] = (counts[t.kind_el] ?? 0) + 1;
           return (
@@ -351,7 +444,11 @@ export default function AfterSalesPanel({ departures = [], noCountry = 0, onPeop
               <div className="flex flex-wrap items-center gap-4">
                 <DateBlock iso={ev.date} />
                 <div className="min-w-0 flex-1">
-                  <p className="text-[15px] font-semibold text-soft-white">Οι χαμένοι · {ev.items.length} προσωπικά σημειώματα</p>
+                  <p className="text-[15px] font-semibold text-soft-white">
+                    {ev.group === "network"
+                      ? `Όλο το δίκτυο πελατών · ${ev.items.length} ${ev.items.length === 1 ? "κάρτα" : "κάρτες"}`
+                      : `Οι χαμένοι · ${ev.items.length} προσωπικά σημειώματα`}
+                  </p>
                   <p className="mt-0.5 text-sm text-muted-blue">{Object.entries(counts).map(([kk, n]) => `${kk.replace("Χαμένο: ", "")} ${n}`).join(" · ")}</p>
                 </div>
                 <button className={BTN_GHOST} onClick={() => setOpen(open === k ? null : k)}>{open === k ? "Κλείσε" : "Ποιοι"}</button>
@@ -361,7 +458,7 @@ export default function AfterSalesPanel({ departures = [], noCountry = 0, onPeop
                   {ev.items.map((t) => (
                     <div key={t.id}>
                       <button onClick={() => setOpen(k + "|" + t.id)} className="text-left text-sm text-muted-blue hover:text-soft-white">
-                        {nameOf(t.person)} · {t.kind_el.replace("Χαμένο: ", "")} · {t.person.email}
+                        {nameOf(t.person)} · {t.kind_el.replace("Χαμένο: ", "")} · {t.person.email}{t.trade_hint ? " · μοιάζει επαγγελματική διεύθυνση" : ""}
                       </button>
                     </div>
                   ))}
@@ -425,7 +522,7 @@ export default function AfterSalesPanel({ departures = [], noCountry = 0, onPeop
       )}
 
       <p className="pt-6 text-xs italic text-muted-blue">
-        Κανόνες: ένα μήνυμα τη μέρα σε κάθε άνθρωπο, 14 μέρες απόσταση για τις ευχές, ένα γιορτινό γράμμα τον χρόνο ανάλογα με τη χώρα, ποτέ στον πελάτη ενός advisor, μόνο Google για τις κριτικές. Τίποτα δεν φεύγει χωρίς το Send σου.
+        Κανόνες: ένα μήνυμα τη μέρα σε κάθε άνθρωπο, 14 μέρες απόσταση για τις ευχές, ένα γιορτινό γράμμα τον χρόνο ανάλογα με τη χώρα, οι κάρτες των γιορτών σε όλο το δίκτυο πελατών (ποτέ στους advisors), ποτέ στον πελάτη ενός advisor, μόνο Google για τις κριτικές. Τίποτα δεν φεύγει χωρίς το Send σου.
         {cal.mode === "live" && (
           <> <button className="underline decoration-white/20 underline-offset-2" disabled={busy === "mode"} onClick={() => setMode("test")}>Δοκιμαστική λειτουργία</button></>
         )}
