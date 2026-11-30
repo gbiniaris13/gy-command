@@ -19,7 +19,7 @@ import { createServiceClient } from "@/lib/supabase-server";
 import { getSetting, setSetting, calendarFetch } from "@/lib/google-api";
 import { createHelmDraft } from "@/lib/helm/gmail-send";
 import { logHelmMessage } from "@/lib/helm-admin";
-import { helmSalutation } from "@/lib/helm/addressing";
+import { friendlySalutation } from "@/lib/helm/salutation";
 import { readBooking } from "@/lib/helm/booking";
 import { editionUrl } from "@/lib/helm/edition-link";
 
@@ -298,7 +298,7 @@ export async function runTimeline(opts: { dryRun?: boolean } = {}): Promise<RunR
         result.skipped.push({ id: c.id, client: c.client, moment: m, reason: "thanks-already-sent" });
         continue;
       }
-      const { salutation } = helmSalutation(c.row);
+      const { salutation } = await friendlySalutation(c.row);
       const link = m === "T-7" ? await editionUrl(c.id).catch(() => null) : null;
       const { subject, body } = letterFor(m, c, salutation, link);
       if (opts.dryRun) {

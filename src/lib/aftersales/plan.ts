@@ -382,9 +382,8 @@ export async function loadLost(state: AfterSalesState, wonEmails: Set<string>): 
     if (category === "scope") continue;
     const full = [s(r.client_name), s(r.client_surname)].filter(Boolean).join(" ");
     const p: Person = { email: e, first_name: state.people[e]?.first_name?.trim() || firstNameOf(s(r.client_name)) || "there", name_source: state.people[e]?.first_name ? "george" : "record", full_name: full, role: "lead", dob: null, country: null };
-    let { salutation } = helmSalutation(r as never);
-    // No surname on file: "Dear Guests," reads like a mailing. Use the first name.
-    if (salutation === "Dear Guests,") salutation = p.first_name !== "there" ? `Dear ${p.first_name},` : "Hello,";
+    // 30/11/2026: first-name terms, never "Dear Ms." (helm/addressing.ts).
+    const { salutation } = helmSalutation(r as never, { firstName: p.first_name !== "there" ? p.first_name : null });
     out.push({
       key: `lost:${s(r.id)}`, cabin_id: null, request_id: s(r.id), vessel: "", vessel_type: "",
       from: iso(r.dates_from), to: last.slice(0, 10), port_from: null, port_to: null, area: s(r.area) || null,

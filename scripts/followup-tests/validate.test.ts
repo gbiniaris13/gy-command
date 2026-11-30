@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkDraft, scenarioHint, featureClaims, deDash, greekInClientText, keepSecond, type CheckContext } from "../../src/lib/helm/followup/validate.ts";
+import { helmSalutation, firstNameFromRecord, firstNameFromDisplay, nameFromOpening, greetingWordFrom } from "../../src/lib/helm/addressing.ts";
 
 const ctx: CheckContext = {
   realUrgency: false, availabilityKnown: false, knownAmounts: ["38500", "42000"],
@@ -111,4 +112,45 @@ test("an English answer with more style notes beats a Greek answer with fewer", 
   assert.equal(keepSecond(english, 0, greek, 0), false);
   assert.equal(keepSecond(english, 2, english, 2), true);
   assert.equal(keepSecond(english, 1, english, 2), false);
+});
+
+// 30/11/2026, George: "Hey Annie, Hey Nancy, Hello Mike", never "Dear Ms. Castonguay".
+test("the salutation is always first-name terms, with George's own word", () => {
+  const annie = { request_type: "direct", client_name: "Ms. Castonguay", client_title: "Ms", client_surname: "Castonguay" };
+  assert.equal(firstNameFromRecord(annie), null);
+  assert.equal(helmSalutation(annie).salutation, "Hello,");
+  assert.equal(helmSalutation(annie, { firstName: "Annie" }).salutation, "Hey Annie,");
+  assert.equal(helmSalutation(annie, { firstName: "Annie", georgeOpening: "Hello Annie, thank you for…" }).salutation, "Hello Annie,");
+  assert.equal(helmSalutation(annie, { georgeOpening: "Hi Annie, quick one" }).salutation, "Hi Annie,");
+  assert.equal(helmSalutation(annie, { firstName: "Annie", georgeOpening: "Dear Ms. Castonguay, thank you" }).salutation, "Hey Annie,");
+  assert.equal(helmSalutation({ client_name: "Nancy Williams", client_surname: "Williams" }).salutation, "Hey Nancy,");
+  assert.equal(helmSalutation({ client_name: "MIKE", client_surname: "Ross" }).salutation, "Hey Mike,");
+  assert.equal(helmSalutation({ client_name: "the Clem Family", client_surname: "Clem", client_is_family: true }, { firstName: "Maya" }).salutation, "Hey Maya,");
+  assert.equal(helmSalutation({ request_type: "travel_agent", client_name: "Dimitar" }).salutation, "Hey Dimitar,");
+  assert.equal(helmSalutation({ request_type: "travel_agent", client_name: "Ms. Phua", client_surname: "Phua" }).salutation, "Hello,");
+  assert.equal(helmSalutation({ request_type: "travel_agent", client_name: "Ms. Cassady", client_surname: "Cassady" }, { firstName: "Caron" }).salutation, "Hey Caron,");
+  for (const r of [annie, { client_name: "Mr. Tsakiris", client_surname: "Tsakiris" }]) assert.doesNotMatch(helmSalutation(r).salutation, /dear/i);
+});
+
+test("names come only from a real first name", () => {
+  assert.equal(firstNameFromDisplay("Annie Castonguay <a@x.com>", "Castonguay"), "Annie");
+  assert.equal(firstNameFromDisplay("\"Castonguay\"", "Castonguay"), null);
+  assert.equal(firstNameFromDisplay("acastonguay@softvoyage.com"), null);
+  assert.equal(firstNameFromDisplay("PATRICIA STEVENS"), "Patricia");
+  assert.equal(nameFromOpening("Hey Bruce, the contract is attached"), "Bruce");
+  assert.equal(nameFromOpening("Dear Ms. Castonguay,"), null);
+  assert.equal(nameFromOpening("Dear Castonguay,", "Castonguay"), null);
+  assert.equal(greetingWordFrom("Good afternoon Guys!"), "Hey");
+  // seen on the live Helm, 30/11
+  assert.equal(firstNameFromRecord({ client_name: "Ms. Phua" }), null);
+  assert.equal(firstNameFromRecord({ client_name: "Mr. Matthew", client_surname: "Colford" }), "Matthew");
+  assert.equal(firstNameFromDisplay("V Rojavski"), null);
+  assert.equal(firstNameFromDisplay("brad mccrary"), "Brad");
+  assert.equal(firstNameFromDisplay("Jo-El Shea"), "Jo-El");
+});
+
+test("a client email that opens Dear Ms. is flagged", () => {
+  const ctx = { realUrgency: false, availabilityKnown: false, knownAmounts: [], forbiddenTouchTypes: [], allowedChannels: ["email"], isAgent: false } as CheckContext;
+  const p = checkDraft({ channel: "email", touch_type: "no_oriented_question", body: "Dear Ms. Castonguay,\n\nHave you set Greece aside for next year? A one word answer is fine, I will keep your week in view either way and close the file if needed.\n\nWarmly," }, ctx);
+  assert.ok(p.some((x) => /first name/.test(x)), p.join(" | "));
 });

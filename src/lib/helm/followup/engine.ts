@@ -13,7 +13,7 @@ import path from "node:path";
 import { aiChat } from "@/lib/ai";
 import { getSetting } from "@/lib/google-api";
 import { parseLooseJson } from "@/lib/helm/json";
-import { helmSalutation } from "@/lib/helm/addressing";
+import { friendlySalutation } from "@/lib/helm/salutation";
 import { readPipeline, type FuStep } from "@/lib/helm/pipeline";
 import { readFollowupSettings } from "./settings";
 import { clientTimezone, leadFacts, nextSendSlot, localDate, addDays, usBlackout, type Channel, type SendSlot } from "./calendar";
@@ -169,7 +169,8 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
 
   // 2) Deterministic facts.
   const isAgent = r.request_type === "travel_agent";
-  const { salutation } = helmSalutation(r);
+  // 30/11/2026: "Hey Annie", never "Dear Ms. Castonguay" (salutation.ts).
+  const { salutation } = await friendlySalutation(r);
   const hasWaHistory = msgs.some((m) => m.channel === "whatsapp");
   const allowed: string[] = [];
   if (r.client_email) allowed.push("email");
@@ -266,7 +267,7 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
 - End an email body at "Warmly," with NOTHING after it. George's Gmail signature, with his name, is added automatically. (This replaces "Sign George" for email.)
 - NEVER an em dash or en dash anywhere, in English or Greek. Use a comma or a hyphen.
 - Never name a central agent, an owner's company, another broker or any partner. No links.
-- ${isAgent ? "This is a TRAVEL ADVISOR: first name, collegial, \"your clients\". Never Dear/Mr/Mrs. A forwardable summary is the default shape." : "This is the client (or their household). Warm, personal, first person as George."}
+- ${isAgent ? "This is a TRAVEL ADVISOR: first name, collegial, \"your clients\". Never Dear/Mr/Mrs. A forwardable summary is the default shape." : "This is the client (or their household). Warm, personal, first person as George, on first-name terms. Never \"Dear Mr./Mrs./Ms.\" or a surname in the greeting."}
 - Allowed channels: ${allowed.join(", ") || "email"}. WhatsApp, calls and voice notes are done by George by hand; you only write the words.
 - Do not choose times. The code computed the send window; leave send_at fields empty.
 - If constraints.real_urgency.exists is false: no expiry, deadline, scarcity, "book soon" or "still available" claims of any kind. availability_known is false: never say availability was checked or confirmed.

@@ -108,7 +108,8 @@ export function checkDraft(d: DraftLike, ctx: CheckContext): string[] {
   }
   if (d.touch_type && ctx.forbiddenTouchTypes.includes(d.touch_type)) p.push(`touch type "${d.touch_type}" was used last time`);
   if (ch && ch !== "none" && ctx.allowedChannels.length && !ctx.allowedChannels.includes(ch)) p.push(`channel "${ch}" is not allowed for this client`);
-  if (ctx.isAgent && /\b(dear (mr|mrs|ms|dr)\.?)\b/i.test(body)) p.push("travel advisors are written to by first name, never Dear Mr/Mrs");
+  // 30/11/2026, George: first-name terms with everyone, clients too.
+  if (/\b(dear (mr|mrs|ms|miss|dr)\.?)(\s|\b)/i.test(body)) p.push(ctx.isAgent ? "travel advisors are written to by first name, never Dear Mr/Mrs" : "clients are written to by first name (Hey Annie,), never Dear Mr./Mrs./Ms.");
   if (/\b(attached|attachment|enclosed|i('| a)m (re-?)?sending (it|the proposal) (now|here))\b/i.test(body)) p.push("promises an attachment, but a follow-up cannot carry files (say the proposal comes in a separate email, or re-share the link)");
   return p;
 }

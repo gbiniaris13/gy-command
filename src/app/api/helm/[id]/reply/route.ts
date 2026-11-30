@@ -9,7 +9,7 @@ import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import { getRequest, getMessages, logHelmMessage } from "@/lib/helm-admin";
 import { createServiceClient } from "@/lib/supabase-server";
-import { helmSalutation } from "@/lib/helm/addressing";
+import { friendlySalutation } from "@/lib/helm/salutation";
 import { composeReply } from "@/lib/helm/compose";
 import { sendHelmEmail } from "@/lib/helm/gmail-send";
 
@@ -40,7 +40,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
   const msgs = await getMessages(id);
   const lastInbound = [...msgs].reverse().find((m) => m.direction === "inbound" && (m.body ?? "").trim());
-  const { salutation, isAgent } = helmSalutation(r);
+  const { salutation, isAgent } = await friendlySalutation(r);
 
   const body = await req.json().catch(() => ({}));
   const action = body?.action;

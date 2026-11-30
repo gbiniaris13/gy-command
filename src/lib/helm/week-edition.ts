@@ -14,7 +14,7 @@ import { createServiceClient } from "@/lib/supabase-server";
 import { gmailFetch, getSetting, setSetting } from "@/lib/google-api";
 import { editionUrl } from "@/lib/helm/edition-link";
 import { sendHelmEmail, buildRawEmail, getGmailSignature } from "@/lib/helm/gmail-send";
-import { helmSalutation } from "@/lib/helm/addressing";
+import { friendlySalutation } from "@/lib/helm/salutation";
 import { logHelmMessage, saveExtraction } from "@/lib/helm-admin";
 import { emailGeorgeReport } from "@/lib/email-tracking";
 
@@ -105,9 +105,9 @@ export async function dispatchWeekEditions(opts: { dryRun?: boolean } = {}) {
 
   const db = createServiceClient();
   for (const c of due) {
-    const { data: r } = await db.from("helm_requests").select("request_type, client_name, client_title, client_surname, client_is_family, extraction").eq("id", c.id).maybeSingle();
+    const { data: r } = await db.from("helm_requests").select("request_type, client_email, client_name, client_title, client_surname, client_is_family, extraction").eq("id", c.id).maybeSingle();
     if (!r) continue;
-    const { salutation } = helmSalutation(r);
+    const { salutation } = await friendlySalutation(r);
     const link = await editionUrl(c.id);
     const { subject, body } = letterFor(c, salutation, link);
     const ex = (r.extraction && typeof r.extraction === "object" ? r.extraction : {}) as Record<string, unknown>;

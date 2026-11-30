@@ -14,7 +14,7 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/require-user";
 import { getRequest, getRequestLight } from "@/lib/helm-admin";
-import { helmSalutation } from "@/lib/helm/addressing";
+import { friendlySalutation } from "@/lib/helm/salutation";
 import { composeBookingNextSteps } from "@/lib/helm/compose";
 import {
   readBooking,
@@ -117,7 +117,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const from = fmtDate(r.dates_from);
     const to = fmtDate(r.dates_to);
     const dates = from && to ? `${from} - ${to}` : from || to || undefined;
-    const { salutation, isAgent } = helmSalutation(r);
+    const { salutation, isAgent } = await friendlySalutation(r);
     try {
       const draft = await composeBookingNextSteps({
         chosen_yacht: chosen,
