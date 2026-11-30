@@ -3,7 +3,7 @@
 // scenario reader (3, 4).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkDraft, scenarioHint, featureClaims, deDash, type CheckContext } from "../../src/lib/helm/followup/validate.ts";
+import { checkDraft, scenarioHint, featureClaims, deDash, greekInClientText, keepSecond, type CheckContext } from "../../src/lib/helm/followup/validate.ts";
 
 const ctx: CheckContext = {
   realUrgency: false, availabilityKnown: false, knownAmounts: ["38500", "42000"],
@@ -92,4 +92,23 @@ test("line 1 is never 'I hope…', and markdown is cleaned for a plain email", (
   const p = checkDraft({ channel: "email", subject: "Your July week", body: good.replace("Hi Michael, a small idea", "Hi Michael,\nI hope you and your group are well. A small idea") }, ctx);
   assert.ok(p.some((x) => x.startsWith("opens with")));
   assert.equal(deDash("Note:\n*   RED ROSE has **stabilisers**"), "Note:\n- RED ROSE has stabilisers");
+});
+
+// 30/11/2026: Annie Castonguay's draft came out in Greek.
+test("Greek in any client text is caught, Greek in the _el fields is not", () => {
+  const annie = { next_touch: { subject: "", body: "Dear Ms. Castonguay,\n\nΈχετε αποφασίσει εσείς και ο σύζυγός σας..." } };
+  assert.equal(greekInClientText(annie), true);
+  assert.equal(greekInClientText({ next_touch: { body: "Dear Annie, a quick question." }, alternatives: [{ body: "Hi" }] }), false);
+  assert.equal(greekInClientText({ next_touch: { body: "Hi" }, alternatives: [{ body: "Καλημέρα" }] }), true);
+  assert.equal(greekInClientText({ next_touch: { body: "Hi" }, whatsapp_companion: { body: "Γεια σας" } }), true);
+  assert.equal(greekInClientText({ next_touch: { body: "Hi", rationale_el: "Ελληνικά εδώ επιτρέπονται" } as never }), false);
+});
+
+test("an English answer with more style notes beats a Greek answer with fewer", () => {
+  const greek = { next_touch: { body: "Έχετε αποφασίσει;" } };
+  const english = { next_touch: { body: "Have you decided?" } };
+  assert.equal(keepSecond(greek, 1, english, 3), true);
+  assert.equal(keepSecond(english, 0, greek, 0), false);
+  assert.equal(keepSecond(english, 2, english, 2), true);
+  assert.equal(keepSecond(english, 1, english, 2), false);
 });

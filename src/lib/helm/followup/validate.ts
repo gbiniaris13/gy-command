@@ -156,3 +156,31 @@ export function scenarioHint(a: {
   if (a.hadInbound) return { code: "S7", name: "GHOSTED" };
   return { code: "S8", name: "NEW_NO_REPLY" };
 }
+
+// ── 30/11/2026: Greek never reaches a client text ───────────────────────────
+// Annie Castonguay's draft came out in Greek. The checker had flagged it, the
+// retry answered in English with more small style problems, and the engine
+// kept the Greek answer because it only counted problems. Greek in a client
+// field is now worse than any number of style notes.
+export const GREEK_RE = /[Ͱ-Ͽἀ-῿]/;
+type ClientTexts = {
+  next_touch?: { subject?: string; body?: string; voice_note_script?: string; call_talking_points?: string[] } | null;
+  alternatives?: { subject?: string; body?: string; voice_note_script?: string }[] | null;
+  whatsapp_companion?: { body?: string } | string | null;
+};
+export function greekInClientText(o: ClientTexts | null | undefined): boolean {
+  if (!o) return false;
+  const c = o.whatsapp_companion;
+  const parts = [
+    o.next_touch?.subject, o.next_touch?.body, o.next_touch?.voice_note_script, ...(o.next_touch?.call_talking_points ?? []),
+    ...(o.alternatives ?? []).flatMap((a) => [a?.subject, a?.body, a?.voice_note_script]),
+    typeof c === "string" ? c : c?.body,
+  ];
+  return parts.some((p) => typeof p === "string" && GREEK_RE.test(p));
+}
+/** Which of two answers to keep: English beats Greek, then fewer problems. */
+export function keepSecond(first: ClientTexts, firstProblems: number, second: ClientTexts, secondProblems: number): boolean {
+  const g1 = greekInClientText(first), g2 = greekInClientText(second);
+  if (g1 !== g2) return g1;
+  return secondProblems <= firstProblems;
+}

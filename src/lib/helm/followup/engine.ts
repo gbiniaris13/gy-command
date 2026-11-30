@@ -18,7 +18,7 @@ import { readPipeline, type FuStep } from "@/lib/helm/pipeline";
 import { readFollowupSettings } from "./settings";
 import { clientTimezone, leadFacts, nextSendSlot, localDate, addDays, usBlackout, type Channel, type SendSlot } from "./calendar";
 import { readGmailByAddress, helmItems, timelineStats, trimForModel, type HelmMsg, type TimelineItem } from "./context";
-import { checkDraft, scenarioHint, deDash, type CheckContext } from "./validate";
+import { checkDraft, scenarioHint, deDash, greekInClientText, keepSecond, GREEK_RE, type CheckContext } from "./validate";
 
 // ── Playbook from disk ─────────────────────────────────────────────────────
 const PLAYBOOK_PATH = path.join(process.cwd(), ".claude", "skills", "yacht-followup", "SKILL.md");
@@ -336,8 +336,19 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
     try {
       const second = await ask(problems.join("\n"));
       const p2 = problemsOf(second);
-      if (p2.length <= problems.length) { out = second; problems = p2; }
+      if (keepSecond(out, problems.length, second, p2.length)) { out = second; problems = p2; }
     } catch { /* keep the first answer, with its warnings */ }
+  }
+  // 30/11/2026: still Greek after the retry? One rewrite whose only job is
+  // English. If even that fails, the Greek text is removed below: George sees
+  // an empty box and a warning, never a Greek email to a client.
+  let greekBlocked = false;
+  if (greekInClientText(out)) {
+    try {
+      const third = await ask("LANGUAGE ERROR: subject, body, voice_note_script, call_talking_points, every alternative and whatsapp_companion.body MUST be written in ENGLISH (American). Greek is allowed ONLY in the *_el fields. Rewrite the same ideas in English.");
+      if (!greekInClientText(third)) { out = third; problems = problemsOf(third); }
+    } catch { /* handled below */ }
+    greekBlocked = greekInClientText(out);
   }
 
   // 3) Code owns: scenario floor, channel, times, plan, human flags, dashes.
@@ -383,8 +394,10 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
   const requiresHuman = !!out.requires_human || finalCode === "S4" || hint.code === "S4" || humanTopic;
 
   const warnings: string[] = (out.warnings_el ?? []).map(clean).filter(Boolean);
+  if (greekBlocked) warnings.unshift("Το μοντέλο έγραψε το κείμενο στα ελληνικά και τρεις φορές. Το έσβησα για να μη φύγει ποτέ ελληνικό email σε πελάτη. Πάτα «Generate again».");
+  const en = (s: unknown) => { const c = clean(s); return GREEK_RE.test(c) ? "" : c; };
   let companion: FollowUpResult["whatsapp_companion"] = null;
-  const compBody = clean(companionText(out)).trim();
+  const compBody = en(companionText(out)).trim();
   if (pairWanted && !s0 && compBody && channel === "email") {
     const since72 = stats.last_wa_out_at ? (now.getTime() - Date.parse(stats.last_wa_out_at)) / 3600000 : Infinity;
     const holdReason = stats.wa_consecutive_unanswered >= 3
@@ -432,9 +445,9 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
       channel: s0 ? "none" : channel,
       recipient_role: clean(nt.recipient_role) || (isAgent ? "travel_advisor" : "principal"),
       subject: enSubject(nt.subject),
-      body: clean(nt.body),
-      voice_note_script: clean(nt.voice_note_script),
-      call_talking_points: Array.isArray(nt.call_talking_points) ? nt.call_talking_points.map(clean) : [],
+      body: en(nt.body),
+      voice_note_script: en(nt.voice_note_script),
+      call_talking_points: Array.isArray(nt.call_talking_points) ? nt.call_talking_points.map(en).filter(Boolean) : [],
       rationale_el: clean(nt.rationale_el),
       slot,
     },
@@ -442,7 +455,7 @@ export async function generateFollowUp(r: HelmRow, msgs: HelmMsg[], opts: { diff
     alternatives: (out.alternatives ?? [])
       .map((a) => ({
         touch_type: clean(a.touch_type), channel: allowed.includes(a.channel ?? "") ? a.channel : "email",
-        subject: enSubject(a.subject), body: clean(a.body) || clean(a.voice_note_script), angle_el: clean(a.angle_el),
+        subject: enSubject(a.subject), body: en(a.body) || en(a.voice_note_script), angle_el: clean(a.angle_el),
       }))
       .filter((a) => a.body.trim())
       .slice(0, 2),
