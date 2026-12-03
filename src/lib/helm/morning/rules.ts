@@ -33,6 +33,8 @@ export type Item = {
   /** "ώρα πελάτη 06:12 (New York)" */
   clientTime?: string;
   talking?: string[];
+  /** one extra line under the item (yacht in mind, comparing) */
+  note?: string;
   draft?: boolean;
   late?: boolean;
   /** hours the client has waited; sorts section 1 */
@@ -98,6 +100,9 @@ export type Facts = {
   lastActivity: string | null;
   planNext: string | null;
   contractDocs: string[];
+  /** the yacht the client named, and whether a proposal has left yet */
+  yachtInMind: string | null;
+  proposalSent: boolean;
   suppliers: SupplierFact[];
   draftReady: boolean;
   /** newest word or record on this card; a draft is valid only for it */
@@ -241,6 +246,16 @@ function replyItem(f: Facts, now: number): Item | null {
   return null;
 }
 
+/** Yacht in mind, only until the first proposal leaves. */
+export function yachtNote(f: Pick<Facts, "yachtInMind" | "proposalSent">): string | null {
+  return f.yachtInMind && !f.proposalSent ? `Ο πελάτης έχει στο μυαλό του: ${f.yachtInMind}. Τσέκαρέ το με τον owner.` : null;
+}
+const COMPARE = "Ρώτα αν συγκρίνει με άλλο σκάφος.";
+/** Two days with our word last and nothing back. */
+function silentSince(f: Facts, now: number): boolean {
+  return !!f.lastOut && (!f.lastIn || f.lastIn < f.lastOut) && now - ms(f.lastOut) >= 2 * DAY;
+}
+
 function callItem(f: Facts, now: number): Item | null {
   if (f.blind || !talking(f) || f.read.noCalls) return null;
   const today = athensDay(now);
@@ -262,7 +277,9 @@ function callItem(f: Facts, now: number): Item | null {
     ? "Δεν έχουμε τηλέφωνο: ζήτα αριθμό και ώρα με ένα μήνυμα."
     : w ? `Πάρε τηλέφωνο σήμερα ${w.athens} Αθήνας (${w.client} ώρα πελάτη).` : "Σήμερα δεν μένει κοινή ώρα: κλείσε ραντεβού για αύριο με ένα μήνυμα.";
   const weight = { asked: 4, opens: 3, revert: 2, never: 1 }[kind];
-  return { section: "call", requestId: f.id, client: f.client, ref: f.ref, why, action, weight, clientTime: clientTimeEl(f, now), talking: f.read.talkingEl.slice(0, 3), key: `call:${kind}:${f.id}`, sig, snoozeDays: snooze };
+  // The proposal is with them and they are silent, or "will revert".
+  const compare = f.proposalSent && kind !== "asked" && (kind === "revert" || kind === "opens" || silentSince(f, now));
+  return { section: "call", requestId: f.id, client: f.client, ref: f.ref, why, action, weight, clientTime: clientTimeEl(f, now), talking: f.read.talkingEl.slice(0, 3), note: compare ? COMPARE : undefined, key: `call:${kind}:${f.id}`, sig, snoozeDays: snooze };
 }
 function recentCall(f: Facts, now: number, days: number) { return !!f.lastCall && now - ms(f.lastCall) < days * DAY; }
 /** The Helm's own heat order: a live thread, or five opens and more. Only when
@@ -420,8 +437,13 @@ export function buildItems(facts: Facts[], won: WonFact[], done: DoneMap, now: n
     // down into a lower section the same day, except dust never hides work.
     const first = candidates.find((c): c is Item => !!c && !isDone(c, done, now));
     const doneAbove = candidates.some((c) => c && isDone(c, done, now) && first && SECTIONS.indexOf(c.section) < SECTIONS.indexOf(first.section) && athensDay(ms(done[c.key].at)) === athensDay(now));
-    if (first && !doneAbove) out.push(first);
-    out.push(...[...supplierItems(f, now), ...openDeadlines(f, now)].filter((i) => !isDone(i, done, now)));
+    const mine: Item[] = [];
+    if (first && !doneAbove) mine.push(first);
+    mine.push(...[...supplierItems(f, now), ...openDeadlines(f, now)].filter((i) => !isDone(i, done, now)));
+    // Once per request, under its first line.
+    const yn = yachtNote(f);
+    if (yn && mine[0] && !mine[0].note) mine[0] = { ...mine[0], note: yn };
+    out.push(...mine);
   }
   for (const w of won) out.push(...wonItems(w, now).filter((i) => !isDone(i, done, now)));
   const rank = (i: Item) => SECTIONS.indexOf(i.section);

@@ -48,6 +48,7 @@ import { upsertContactByEmail, splitName } from "./contacts";
 import { detectAiSource, readAiSource } from "@/lib/helm/ai-source";
 
 import { readFollowupSettings } from "@/lib/helm/followup/settings";
+import { cleanYachtInMind, readYachtInMind } from "@/lib/helm/yacht-in-mind";
 
 export type HelmListItem = {
   id: string;
@@ -548,6 +549,28 @@ export async function mergeFollowup(id: string, patch: Record<string, unknown>):
     .eq("id", id);
   if (error) throw new Error(error.message);
   return followup;
+}
+
+/** 2026-12-03 — the yacht the client has in mind (extraction.yacht_in_mind).
+ *  Touches that one key, read fresh; "" removes it. `onlyIfEmpty` never
+ *  overwrites what is already there (a second form submit). */
+export async function setYachtInMind(id: string, value: unknown, opts: { onlyIfEmpty?: boolean } = {}): Promise<string> {
+  const db = createServiceClient();
+  const { data: row, error: readErr } = await db.from("helm_requests").select("extraction").eq("id", id).maybeSingle();
+  if (readErr) throw new Error(readErr.message);
+  if (!row) throw new Error("not-found");
+  const extraction = (row.extraction as Record<string, unknown> | null) ?? {};
+  const cur = readYachtInMind(extraction);
+  const next = cleanYachtInMind(value);
+  if (next === cur || (opts.onlyIfEmpty && (cur || !next))) return cur;
+  const { yacht_in_mind: _old, ...rest } = extraction;
+  void _old;
+  const { error } = await db
+    .from("helm_requests")
+    .update({ extraction: next ? { ...rest, yacht_in_mind: next } : rest, updated_at: new Date().toISOString() })
+    .eq("id", id);
+  if (error) throw new Error(error.message);
+  return next;
 }
 
 // Addition B — media (Cloudinary URLs or pasted links) on the request.

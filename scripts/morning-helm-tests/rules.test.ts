@@ -11,7 +11,7 @@ const base: Facts = {
   id: "a", status: "in_conversation", ref: "GY0112261228", client: "Ms. Test Client", isAgent: false, email: "a@b.com", phone: "+13105550000", tz: "America/New_York", tzGuess: false,
   createdAt: ago(200), budget: "40000", guests: "8", datesFrom: "2027-06-10", blind: false, lastIn: ago(100), lastInChannel: "email", lastOut: ago(90), everOut: true, read: EMPTY_READ, lastCall: ago(300),
   followUpAt: "2026-12-10T10:00:00Z", step: { touch: "insider_tip" }, sentAt: ago(150), hasPlan: true, clientDate: null, views: 0, viewsLast72h: 0, lastView: null, hold: null,
-  optionExpires: null, earlyBooking: null, lastActivity: ago(90), planNext: "2026-12-10", contractDocs: [], suppliers: [], draftReady: false, newest: ago(90),
+  optionExpires: null, earlyBooking: null, lastActivity: ago(90), planNext: "2026-12-10", contractDocs: [], yachtInMind: null, proposalSent: true, suppliers: [], draftReady: false, newest: ago(90),
 };
 const f = (p: Partial<Facts>): Facts => ({ ...base, ...p });
 const run = (p: Partial<Facts>, done: DoneMap = {}, now = NOW) => buildItems([f(p)], [], done, now);
@@ -144,4 +144,27 @@ test("email: subject carries counts only, evening shows sections 1 and 2, all cl
   assert.ok(render([], foot, NOW, "evening").text.startsWith("Όλα καθαρά για σήμερα."));
   assert.ok(!render([], { ...foot, blind: ["X"] }, NOW, "evening").text.includes("Όλα καθαρά"));
   assert.ok(!/[—–]/.test(render(items, foot, NOW, "morning").html));
+});
+
+test("yacht in mind: one line under the request until a proposal leaves", () => {
+  const p = { status: "new", lastIn: null, lastOut: null, everOut: false, lastCall: null, sentAt: null, proposalSent: false, yachtInMind: "Lagoon 50" };
+  assert.equal(run(p)[0].note, "Ο πελάτης έχει στο μυαλό του: Lagoon 50. Τσέκαρέ το με τον owner.");
+  assert.equal(run({ ...p, yachtInMind: null })[0].note, undefined);
+  assert.equal(run({ ...p, proposalSent: true })[0].note, undefined);
+  const two = run({ ...p, optionExpires: "2026-12-04" });
+  assert.ok(two.length > 1); assert.equal(two.filter((i) => i.note).length, 1);
+  assert.match(render(run(p), { whatsappAt: null, whatsappFresh: false, blind: [], supplierErrors: 0, quiet: 0 }, NOW, "morning").text, /Lagoon 50\. Τσέκαρέ/);
+});
+test("yacht in mind is escaped in the email", () => {
+  const h = render(run({ status: "new", lastIn: null, lastOut: null, everOut: false, lastCall: null, proposalSent: false, yachtInMind: "<b>x</b>" }), { whatsappAt: null, whatsappFresh: false, blind: [], supplierErrors: 0, quiet: 0 }, NOW, "morning").html;
+  assert.ok(h.includes("&lt;b&gt;x") && !h.includes("<b>x"));
+});
+test("call: ask if they compare, when the proposal is out and they are silent or will revert", () => {
+  const ask = "Ρώτα αν συγκρίνει με άλλο σκάφος.";
+  assert.equal(run({ lastIn: ago(100), read: { ...EMPTY_READ, needsReply: false, willRevert: { at: ago(100) } } })[0].note, ask);
+  assert.equal(run({ views: 6, viewsLast72h: 3, lastView: ago(5), lastIn: ago(200), lastOut: ago(90) })[0].note, ask);
+  assert.equal(run({ lastCall: null })[0].note, ask); // our word last, 90 h ago
+  assert.equal(run({ lastCall: null, lastOut: ago(20) })[0].note, undefined); // we wrote yesterday
+  assert.equal(run({ read: { ...EMPTY_READ, wantsCall: { at: ago(48) } } })[0].note, undefined); // asked for a call: not silent
+  assert.equal(run({ lastCall: null, proposalSent: false })[0].note, undefined);
 });

@@ -7,6 +7,7 @@ import { createServiceClient } from "@/lib/supabase-server";
 import { getSetting, gmailFetch } from "@/lib/google-api";
 import { helmDisplayName } from "@/lib/helm/addressing";
 import { refCode } from "@/lib/helm/refcode";
+import { cleanYachtInMind } from "@/lib/helm/yacht-in-mind";
 import { readPipeline } from "@/lib/helm/pipeline";
 import { readBooking } from "@/lib/helm/booking";
 import { readFollowupSettings } from "../followup/settings";
@@ -18,7 +19,7 @@ import { loadReads, saveReads, loadViews, saveViews, loadPrepared, READ_VERSION,
 
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
-const COLS = "id,status,request_type,client_title,client_name,client_surname,client_email,client_whatsapp,budget,party_size,dates_from,dates_to,created_at,last_activity_at,follow_up_at,proposal_generated_at,salon:extraction->salon,supplier_threads:extraction->supplier_threads,followup:extraction->followup,pipeline:extraction->pipeline,booking:extraction->booking";
+const COLS = "id,status,request_type,client_title,client_name,client_surname,client_email,client_whatsapp,budget,party_size,dates_from,dates_to,created_at,last_activity_at,follow_up_at,proposal_generated_at,salon:extraction->salon,supplier_threads:extraction->supplier_threads,followup:extraction->followup,pipeline:extraction->pipeline,booking:extraction->booking,yacht_in_mind:extraction->yacht_in_mind";
 
 type Row = {
   id: string; status: string; request_type: string | null; client_title: string | null; client_name: string | null; client_surname: string | null;
@@ -26,7 +27,7 @@ type Row = {
   created_at: string; last_activity_at: string | null; follow_up_at: string | null; proposal_generated_at: string | null;
   salon: { views?: number; first_at?: string; last_at?: string; hold?: { yacht: string; at: string } } | null;
   supplier_threads: { email: string; thread_id: string; at: string }[] | null;
-  followup: Record<string, unknown> | null; pipeline: unknown; booking: unknown;
+  followup: Record<string, unknown> | null; pipeline: unknown; booking: unknown; yacht_in_mind: unknown;
 };
 
 export type Collected = {
@@ -178,6 +179,8 @@ export async function collect(opts: { now?: number; save?: boolean; ai?: boolean
       lastActivity: maxIso(newest || null, r.last_activity_at, r.salon?.last_at),
       planNext: undone[0]?.due ?? (r.follow_up_at ? r.follow_up_at.slice(0, 10) : null),
       contractDocs: readBooking(r.booking).documents.filter((d) => d.type === "contract").map((d) => d.name),
+      yachtInMind: cleanYachtInMind(r.yacht_in_mind) || null,
+      proposalSent: !!pipe.sent_at || ["sent", "negotiating"].includes(r.status) || (r.status === "in_conversation" && !!r.proposal_generated_at),
       suppliers: [], draftReady: !!prepared && prepared.newest === newest, newest,
     };
   });

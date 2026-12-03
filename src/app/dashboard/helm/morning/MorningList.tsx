@@ -56,6 +56,7 @@ export default function MorningList() {
                   <Link href={`/dashboard/helm/${i.requestId}`} style={{ color: "#0D1B2A", fontWeight: 600 }}>{i.client}</Link> <span style={{ color: "#6B7280" }}>{i.ref}</span> · {i.why}
                   <br />{i.action} <span style={{ color: "#6B7280" }}>{[i.clientTime, i.draft ? "draft έτοιμο στην καρτέλα" : ""].filter(Boolean).join(" · ")}</span>
                   {!!i.talking?.length && <><br /><span style={{ color: "#6B7280" }}>Πες: {i.talking.join(" · ")}</span></>}
+                  {i.note && <><br /><span style={{ color: "#9A7B34" }}>{i.note}</span></>}
                 </div>
                 <button type="button" style={{ ...btn, flex: "0 0 auto" }} disabled={busy !== null} onClick={() => done(i)} aria-label={`Έγινε: ${i.client}`}>{busy === i.key ? "Σώζω" : "Έγινε"}</button>
               </div>

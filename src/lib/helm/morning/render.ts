@@ -60,8 +60,9 @@ export function render(items: Item[], foot: Footer, now: number, slot: "morning"
         const tail = [i.clientTime, i.draft ? "draft έτοιμο στην καρτέλα" : ""].filter(Boolean).join(" · ");
         T.push(`${i.late ? "ΚΑΘΥΣΤΕΡΕΙ · " : ""}${i.client} · ${i.ref} · ${i.why}`, `  ${i.action}${tail ? ` (${tail})` : ""} ${url}`);
         if (i.talking?.length) T.push(`  Πες: ${i.talking.join(" · ")}`);
+        if (i.note) T.push(`  ${i.note}`);
         T.push("");
-        H.push(`<div style="margin:0 0 13px;font-size:14px;line-height:1.5;color:${C.navy}">${i.late ? `<span style="color:${C.red};font-size:11px;letter-spacing:1px">ΚΑΘΥΣΤΕΡΕΙ</span> ` : ""}<b style="font-weight:600">${esc(i.client)}</b> <span style="color:${C.soft}">${esc(i.ref)}</span> · ${esc(i.why)}<br>${esc(i.action)}${tail ? ` <span style="color:${C.soft}">${esc(tail)}</span>` : ""} <a href="${url}" style="color:${C.gold}">Καρτέλα</a>${i.talking?.length ? `<br><span style="color:${C.soft}">Πες: ${esc(i.talking.join(" · "))}</span>` : ""}</div>`);
+        H.push(`<div style="margin:0 0 13px;font-size:14px;line-height:1.5;color:${C.navy}">${i.late ? `<span style="color:${C.red};font-size:11px;letter-spacing:1px">ΚΑΘΥΣΤΕΡΕΙ</span> ` : ""}<b style="font-weight:600">${esc(i.client)}</b> <span style="color:${C.soft}">${esc(i.ref)}</span> · ${esc(i.why)}<br>${esc(i.action)}${tail ? ` <span style="color:${C.soft}">${esc(tail)}</span>` : ""} <a href="${url}" style="color:${C.gold}">Καρτέλα</a>${i.talking?.length ? `<br><span style="color:${C.soft}">Πες: ${esc(i.talking.join(" · "))}</span>` : ""}${i.note ? `${i.talking?.length ? " " : "<br>"}<span style="color:${C.gold}">${esc(i.note)}</span>` : ""}</div>`);
       }
       if (of.length > shown.length) { const m = `Και άλλες ${of.length - shown.length} στη λίστα.`; T.push(m, ""); H.push(`<div style="font-size:13px;color:${C.soft}">${m}</div>`); }
     }

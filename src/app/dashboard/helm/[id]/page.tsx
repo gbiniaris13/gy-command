@@ -29,6 +29,8 @@ import { isCloudinaryConfigured } from "@/lib/helm/cloudinary";
 import { resolveAgencyRecipients } from "@/lib/helm/recipients";
 import { agencyAlreadySent } from "@/lib/helm/agency";
 import { readAiSource } from "@/lib/helm/ai-source";
+import { readYachtInMind } from "@/lib/helm/yacht-in-mind";
+import YachtInMind from "./YachtInMind";
 
 export const dynamic = "force-dynamic";
 
@@ -206,6 +208,9 @@ export default async function HelmDetailPage({
             <p style={{ fontSize: 14, lineHeight: 1.6, whiteSpace: "pre-wrap", color: "#1f2937", marginTop: 2 }}>{r.special_requests}</p>
           </div>
         )}
+        {/* 2026-12-03: next to "Charter experience" (in the brief above) and
+            "what they looked at" (below). Highlighted when filled. */}
+        <YachtInMind key={readYachtInMind(r.extraction)} requestId={r.id} initial={readYachtInMind(r.extraction)} />
         {aiSource && (
           <div style={{ marginTop: 12, padding: "8px 12px", background: "#0D1B2A", color: "#F8F5EC", fontSize: 12.5, letterSpacing: 0.3 }}>
             Found us through <b style={{ fontWeight: 600 }}>{aiSource.assistant}</b>

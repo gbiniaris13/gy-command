@@ -8,7 +8,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
-import { updateRequest, deleteRequest, addNote } from "@/lib/helm-admin";
+import { updateRequest, deleteRequest, addNote, setYachtInMind } from "@/lib/helm-admin";
 
 export const runtime = "nodejs";
 
@@ -69,6 +69,17 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   }
   if (body.request_type && !REQUEST_TYPES.has(body.request_type)) {
     return NextResponse.json({ error: `invalid request_type: ${body.request_type}` }, { status: 400 });
+  }
+
+  // 2026-12-03 — the card's "Yacht in mind" saves alone: one key inside
+  // extraction, no status, no activity stamp.
+  if (typeof body.yacht_in_mind === "string" && Object.keys(body).length === 1) {
+    try {
+      return NextResponse.json({ ok: true, yacht_in_mind: await setYachtInMind(id, body.yacht_in_mind) });
+    } catch (e) {
+      const msg = (e as Error).message;
+      return NextResponse.json({ error: msg }, { status: msg === "not-found" ? 404 : 500 });
+    }
   }
 
   const patch: Record<string, unknown> = {};

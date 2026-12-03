@@ -13,8 +13,9 @@
 import { leadDisplayName } from "@/lib/lead-name";
 import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase-server";
-import { createRequest } from "@/lib/helm-admin";
+import { createRequest, setYachtInMind } from "@/lib/helm-admin";
 import { detectAiSource, aiSourceLine } from "@/lib/helm/ai-source";
+import { cleanYachtInMind } from "@/lib/helm/yacht-in-mind";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -46,6 +47,9 @@ export async function POST(req: NextRequest) {
   const dates = String(body.dates ?? "").trim().slice(0, 200);
   const message = String(body.message ?? "").trim().slice(0, 4000);
   const yachtName = String(body.yachtName ?? "").trim().slice(0, 120);
+  // 2026-12-03: the visitor's own answer, kept as its own field, never in the
+  // brief (drafts and proposals are written from the brief).
+  const yachtInMind = cleanYachtInMind(body.yacht_in_mind);
   const source = String(body.source ?? "website form").trim().slice(0, 80);
   const channel = String(body.preferredChannel ?? "").trim().slice(0, 30);
   // The visitor's trail (2026-10-03): the site collects the last pages the
@@ -89,6 +93,8 @@ export async function POST(req: NextRequest) {
       .limit(1)
       .maybeSingle();
     if (recent) {
+      // The one thing a second submit may add: a yacht in mind where none was.
+      if (yachtInMind) await setYachtInMind(recent.id, yachtInMind, { onlyIfEmpty: true }).catch((e) => console.error("[website-inquiry] yacht in mind not added", e));
       return NextResponse.json({ ok: true, action: "deduped", id: recent.id });
     }
   }
@@ -117,8 +123,8 @@ export async function POST(req: NextRequest) {
       client_whatsapp: phone || undefined,
       request_type: "direct_client",
       brief,
-      ...((visitor && (visitor.pages.length || visitor.yachts.length)) || ai
-        ? { extraction: { ...(visitor && (visitor.pages.length || visitor.yachts.length) ? { visitor } : {}), ...(ai ? { ai_source: ai } : {}) } }
+      ...((visitor && (visitor.pages.length || visitor.yachts.length)) || ai || yachtInMind
+        ? { extraction: { ...(visitor && (visitor.pages.length || visitor.yachts.length) ? { visitor } : {}), ...(ai ? { ai_source: ai } : {}), ...(yachtInMind ? { yacht_in_mind: yachtInMind } : {}) } }
         : {}),
       actorEmail: "website-form",
     });
@@ -129,6 +135,7 @@ export async function POST(req: NextRequest) {
         [
           `🆕 <b>Website request → The Helm</b>`,
           `${name || email}${dates ? ` · ${dates}` : ""}${yachtName ? ` · ${yachtName}` : ""}${ai ? ` · via ${ai.assistant}` : ""}`,
+          ...(yachtInMind ? [`Έχει στο μυαλό: ${yachtInMind.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}`] : []),
           `Ανοίχτηκε αυτόματα ως νέο request. Δες το στο Helm dashboard.`,
         ].join("\n"),
       );
