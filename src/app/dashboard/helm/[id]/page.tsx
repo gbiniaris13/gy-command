@@ -31,6 +31,9 @@ import { agencyAlreadySent } from "@/lib/helm/agency";
 import { readAiSource } from "@/lib/helm/ai-source";
 import { readYachtInMind } from "@/lib/helm/yacht-in-mind";
 import YachtInMind from "./YachtInMind";
+import VisitPanel from "./VisitPanel";
+import { readVisit } from "@/lib/helm/visit";
+import { readStory } from "@/lib/helm/visit-db";
 import ClientClock from "./ClientClock";
 import { clientZones } from "@/lib/helm/client-clock";
 import { askedNotOnCard, askedYachts } from "@/lib/helm/yacht-asked";
@@ -88,6 +91,9 @@ export default async function HelmDetailPage({
 
   // Plan item 13: the assistant that sent them, when the message or the
   // referrer said so (extraction.ai_source).
+  // 2026-12-03: the visits of the browser the form was sent from.
+  const visit = readVisit((r as { extraction?: unknown } | null)?.extraction);
+  const story = r ? await readStory(visit, r.created_at, r.contact_id) : null;
   const aiSource = readAiSource((r as { extraction?: unknown } | null)?.extraction);
 
   if (!r) {
@@ -240,6 +246,7 @@ export default async function HelmDetailPage({
             {aiSource.where === "referrer" ? ", arrived from it" : ", said so in the message"}
           </div>
         )}
+        {story && <VisitPanel story={story} visit={visit} />}
         {visitor && (
           <div style={{ marginTop: 12, padding: "10px 12px", background: "rgba(201,168,76,0.07)", border: "1px solid rgba(201,168,76,0.35)" }}>
             <div style={{ fontSize: 10, letterSpacing: 1.5, textTransform: "uppercase", color: "#9CA3AF" }}>What they looked at before writing</div>

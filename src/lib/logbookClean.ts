@@ -358,6 +358,14 @@ export function measurementMarks(dates: string[], changes = MEASUREMENT_CHANGES)
   return changes.filter((c) => has.has(c.day)).map((c) => ({ date: c.day, kind: "measurement" as const, label: `αλλαγή μέτρησης: ${c.label}` }));
 }
 
+// The same marks for a report that compares days of its own (Telegram): the
+// changes that fell between two moments, in one line each.
+export function measurementNotes(fromMs: number, toMs: number, changes = MEASUREMENT_CHANGES): string[] {
+  return changes
+    .filter((c) => { const t = dayStartMs(c.day); return t + DAY_MS > fromMs && t < toMs; })
+    .map((c) => `📏 Αλλαγή μέτρησης στις ${Number(c.day.slice(8))}/${Number(c.day.slice(5, 7))}: ${c.label}. Τα νούμερα του site πριν και μετά δεν συγκρίνονται.`);
+}
+
 // A whole span, exactly as the website's `unique` (different people over
 // the span), split by rule 4.
 export function cleanSpan(sessions: Session[], times: number[], fromDate: string, toDate: string): Omit<CleanMonth, "through" | "days" | "raw"> {

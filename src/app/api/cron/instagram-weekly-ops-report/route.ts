@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase-server";
 import { sendTelegram } from "@/lib/telegram";
 import { observeCron } from "@/lib/cron-observer";
+import { measurementNotes } from "@/lib/logbookClean";
 
 // Cron: Thursday 07:00 UTC (10:00 Athens). 2-week observability
 // sprint — 2026-04-20 → 2026-05-04 (auto-sunsets after that).
@@ -274,6 +275,10 @@ function buildReportLines(ctx: {
   } else {
     lines.push("", "✅ <i>No regressions detected this week.</i>");
   }
+
+  // 2026-12-03 (George): the same mark the Logbook carries.
+  const marks = measurementNotes(Date.now() - WINDOW_MS, Date.now());
+  if (marks.length) lines.push("", ...marks);
 
   // Sunset reminder.
   const daysLeft = Math.max(

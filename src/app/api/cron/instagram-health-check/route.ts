@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { NextResponse } from "next/server";
+import { measurementNotes } from "@/lib/logbookClean";
 import { createServiceClient } from "@/lib/supabase-server";
 import { sendTelegram } from "@/lib/telegram";
 import { scorecardLines, kindOf, type WeekNumbers } from "@/lib/ig-scorecard";
@@ -375,6 +376,10 @@ async function reportToTelegram(
       weekNumbers(sb, twoWeeksAgo.toISOString(), weekAgo.toISOString()),
     ]);
     lines.push(...scorecardLines(thisWeek, lastWeek, now));
+    // 2026-12-03 (George): the same mark the Logbook carries, for as long as
+    // the two weeks compared above fall on both sides of it.
+    const marks = measurementNotes(twoWeeksAgo.getTime(), now.getTime());
+    if (marks.length) lines.push("", ...marks);
   } catch {
     // Same rule: the report goes out without it.
   }

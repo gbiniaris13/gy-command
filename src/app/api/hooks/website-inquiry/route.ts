@@ -11,11 +11,13 @@
 // 10 minutes updates nothing and returns the existing id.
 
 import { leadDisplayName } from "@/lib/lead-name";
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { createServiceClient } from "@/lib/supabase-server";
 import { createRequest, setYachtInMind } from "@/lib/helm-admin";
 import { detectAiSource, aiSourceLine } from "@/lib/helm/ai-source";
 import { cleanYachtInMind } from "@/lib/helm/yacht-in-mind";
+import { cleanVisit, storyEl } from "@/lib/helm/visit";
+import { linkVisit, readStory } from "@/lib/helm/visit-db";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -64,7 +66,8 @@ export async function POST(req: NextRequest) {
         pages: Array.isArray(vc.pages)
           ? (vc.pages as unknown[]).map((p) => {
               const o = p && typeof p === "object" ? (p as Record<string, unknown>) : {};
-              return { path: str(o.path ?? o.p, 300), title: str(o.title ?? o.t, 160), at: str(o.at, 40) };
+              const sec = Number(o.s);
+              return { path: str(o.path ?? o.p, 300), title: str(o.title ?? o.t, 160), at: str(o.at, 40), ...(Number.isFinite(sec) && sec > 0 ? { s: Math.min(1800, Math.round(sec)) } : {}) };
             }).filter((p) => p.path).slice(0, 12)
           : [],
         yachts: strList(vc.yachts_this_visit),
@@ -74,6 +77,9 @@ export async function POST(req: NextRequest) {
         captured_at: new Date().toISOString(),
       }
     : null;
+  // 2026-12-03: the visit itself (the browser's id, the tags, the first page).
+  // Its own key, never in the brief: drafts and proposals are written from that.
+  const visit = cleanVisit(vc);
   const shortlist = Array.isArray(body.shortlist)
     ? (body.shortlist as { name?: string; weeklyRatePrice?: string }[])
         .map((s) => [s?.name, s?.weeklyRatePrice].filter(Boolean).join(" "))
@@ -87,7 +93,7 @@ export async function POST(req: NextRequest) {
     const since = new Date(Date.now() - 10 * 60 * 1000).toISOString();
     const { data: recent } = await sb
       .from("helm_requests")
-      .select("id")
+      .select("id, contact_id")
       .ilike("client_email", email)
       .gte("created_at", since)
       .limit(1)
@@ -95,6 +101,7 @@ export async function POST(req: NextRequest) {
     if (recent) {
       // The one thing a second submit may add: a yacht in mind where none was.
       if (yachtInMind) await setYachtInMind(recent.id, yachtInMind, { onlyIfEmpty: true }).catch((e) => console.error("[website-inquiry] yacht in mind not added", e));
+      after(() => linkVisit(recent.contact_id, visit).catch((e) => console.error("[website-inquiry] visit not linked", e)));
       return NextResponse.json({ ok: true, action: "deduped", id: recent.id });
     }
   }
@@ -123,25 +130,34 @@ export async function POST(req: NextRequest) {
       client_whatsapp: phone || undefined,
       request_type: "direct_client",
       brief,
-      ...((visitor && (visitor.pages.length || visitor.yachts.length)) || ai || yachtInMind
-        ? { extraction: { ...(visitor && (visitor.pages.length || visitor.yachts.length) ? { visitor } : {}), ...(ai ? { ai_source: ai } : {}), ...(yachtInMind ? { yacht_in_mind: yachtInMind } : {}) } }
+      ...((visitor && (visitor.pages.length || visitor.yachts.length)) || ai || yachtInMind || visit
+        ? { extraction: { ...(visit ? { visit } : {}), ...(visitor && (visitor.pages.length || visitor.yachts.length) ? { visitor } : {}), ...(ai ? { ai_source: ai } : {}), ...(yachtInMind ? { yacht_in_mind: yachtInMind } : {}) } }
         : {}),
       actorEmail: "website-form",
     });
 
-    try {
-      const { sendTelegram } = await import("@/lib/telegram");
-      await sendTelegram(
-        [
-          `🆕 <b>Website request → The Helm</b>`,
-          `${name || email}${dates ? ` · ${dates}` : ""}${yachtName ? ` · ${yachtName}` : ""}${ai ? ` · via ${ai.assistant}` : ""}`,
-          ...(yachtInMind ? [`Έχει στο μυαλό: ${yachtInMind.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}`] : []),
-          `Ανοίχτηκε αυτόματα ως νέο request. Δες το στο Helm dashboard.`,
-        ].join("\n"),
-      );
-    } catch (e) {
-      console.error("[website-inquiry] telegram failed", e);
-    }
+    // After the answer: the site waits four seconds at most, and the request is
+    // already in the Helm. Nothing below can lose it.
+    after(async () => {
+      const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      await linkVisit(request.contact_id, visit).catch((e) => console.error("[website-inquiry] visit not linked", e));
+      const story = await readStory(visit, null);
+      const trail = (visitor?.yachts.length ? `είδε ${visitor.yachts.slice(0, 5).join(", ").toUpperCase()}` : "");
+      try {
+        const { sendTelegram } = await import("@/lib/telegram");
+        await sendTelegram(
+          [
+            `🆕 <b>Αίτημα από το site: ${esc(name || email)}</b>`,
+            [dates, yachtName, ai ? `μέσω ${ai.assistant}` : ""].filter(Boolean).map(esc).join(" · "),
+            yachtInMind ? `🛥 Έχει στο μυαλό: ${esc(yachtInMind)}` : "",
+            story ? `👣 ${esc(storyEl(story))}` : trail ? `👣 ${esc(trail)}` : "",
+            `👉 <a href="https://gy-command.vercel.app/dashboard/helm/${request.id}">Άνοιξε την κάρτα στο Helm</a>`,
+          ].filter(Boolean).join("\n"),
+        );
+      } catch (e) {
+        console.error("[website-inquiry] telegram failed", e);
+      }
+    });
 
     return NextResponse.json({ ok: true, action: "created", id: request.id });
   } catch (e) {
