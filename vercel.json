@@ -231,6 +231,18 @@
     {
       "path": "/api/cron/desk-note-draft",
       "schedule": "10 5 * * 1"
+    },
+    {
+      "path": "/api/cron/morning-helm",
+      "schedule": "0,10 5,6 * * *"
+    },
+    {
+      "path": "/api/cron/morning-helm",
+      "schedule": "30 5,6 * * *"
+    },
+    {
+      "path": "/api/cron/morning-helm",
+      "schedule": "0 15,16 * * *"
     }
   ]
 }

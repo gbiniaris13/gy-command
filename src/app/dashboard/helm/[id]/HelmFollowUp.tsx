@@ -9,7 +9,7 @@
 //      reviewed, sent only on the button - never auto-sent).
 // Shown only once the proposal has been sent (a thread exists).
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { FollowupSettings } from "@/lib/helm/followup/settings";
 import { TZ_CHOICES } from "@/lib/helm/followup/calendar";
@@ -174,6 +174,23 @@ export default function HelmFollowUp({
     }
   }
 
+  function showGen(g: Gen) {
+    setGen(g);
+    applyDraft(g.next_touch);
+    setWaText(g.whatsapp_companion?.body || "");
+    setWaStale(false);
+    setWaDone(false); setEmailDone(false); setCheckedPhone(false);
+    setAsNew(false);
+  }
+
+  // 3/12/2026: the text the Morning Helm left ready, if nothing was said since.
+  const [prepared, setPrepared] = useState<Gen | null>(null);
+  useEffect(() => {
+    let on = true;
+    fetch(`/api/helm/${requestId}/prepared-draft`).then((x) => (x.ok ? x.json() : null)).then((j) => { if (on && j?.draft) setPrepared(j.draft as Gen); }).catch(() => {});
+    return () => { on = false; };
+  }, [requestId]);
+
   async function generate(differentFrom?: string) {
     setBusy("generate"); setErr(null); setMsg(null); setNeedsRegen(false);
     try {
@@ -184,12 +201,7 @@ export default function HelmFollowUp({
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || "generate-failed");
       const g = j as Gen;
-      setGen(g);
-      applyDraft(g.next_touch);
-      setWaText(g.whatsapp_companion?.body || "");
-      setWaStale(false);
-      setWaDone(false); setEmailDone(false); setCheckedPhone(false);
-      setAsNew(false);
+      showGen(g);
       if (g.next_touch.channel !== "none" && !(g.next_touch.body || g.next_touch.voice_note_script || "").trim()) {
         setErr("The draft came back empty. Press Generate again, or write it yourself in the box.");
       }
@@ -389,6 +401,11 @@ export default function HelmFollowUp({
           <button type="button" onClick={() => generate()} disabled={busy !== null} style={primaryBtn}>
             {busy === "generate" ? "Reading the whole conversation…" : gen ? "Generate again" : "Generate"}
           </button>
+          {prepared && !gen && (
+            <button type="button" onClick={() => { setErr(null); setMsg(null); setNeedsRegen(false); showGen(prepared); }} disabled={busy !== null} style={ghostBtn}>
+              Άνοιξε το έτοιμο draft
+            </button>
+          )}
           {gen && (
             <button type="button" onClick={() => generate(body.slice(0, 400))} disabled={busy !== null} style={ghostBtn}>
               Different angle
