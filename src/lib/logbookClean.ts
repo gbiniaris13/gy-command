@@ -44,6 +44,14 @@ export const KNOWN_GAPS: { from: string; to: string; what: "ai"; label: string }
   },
 ];
 
+// Rule 13 (2026-12-03, George): the day the MEASURING itself changed on the
+// website (the consent banner, the tracker). Only a mark: no number is changed
+// or estimated. One line is added here in the same hour George's Promote puts
+// the change live, with that day's date; from then on the day, its month and
+// every chart say that before and after are not counted the same way.
+// `what` = the columns it touches.
+export const MEASUREMENT_CHANGES: { day: string; what: ("people" | "time")[]; label: string }[] = [];
+
 // ════════════════════════════════════════════════════════════════════
 // COPY OF THE WEBSITE'S RULES (george-yachts lib/dailyReport.js, 091a363d)
 // Kept line for line; only types were added. Do not change one without
@@ -182,7 +190,7 @@ function summarize(sessions: Session[], automatedIds: Set<string>): { people: Pe
   return { people: [...byVisitor.values()].map(mergeVisitor), machines, own };
 }
 
-function automatedVisitorIds(sessions: Session[]): Set<string> {
+export function automatedVisitorIds(sessions: Session[]): Set<string> {
   const perVisitor = new Map<string, { n: number; active: boolean }>();
   for (const s of sessions) {
     const id = s.visitor_id || s.session_id;
@@ -228,7 +236,7 @@ export type ParityLine = { what: string; clean: number; site: number };
 
 export type CleanMark = {
   date: string;
-  kind: "gap" | "ai-undercount" | "gsc-automation" | "parity";
+  kind: "gap" | "ai-undercount" | "gsc-automation" | "parity" | "measurement";
   label: string;
 };
 
@@ -341,6 +349,13 @@ export function cleanDay(sessions: Session[], times: number[], date: string): Cl
       ownVisits: own,
     },
   };
+}
+
+// Rule 13, kept apart so it can be tested: one mark per change, on its day.
+// A change on a day with no counts yet is not marked until that day exists.
+export function measurementMarks(dates: string[], changes = MEASUREMENT_CHANGES): CleanMark[] {
+  const has = new Set(dates);
+  return changes.filter((c) => has.has(c.day)).map((c) => ({ date: c.day, kind: "measurement" as const, label: `αλλαγή μέτρησης: ${c.label}` }));
 }
 
 // A whole span, exactly as the website's `unique` (different people over
@@ -563,6 +578,8 @@ export async function refreshClean(opts: { backfill?: boolean; months?: string[]
       if (out.days[date]) out.marks.push({ date, kind: "ai-undercount", label: g.label });
     }
   }
+  // Rule 13: the days the measuring itself changed.
+  out.marks.push(...measurementMarks(dates));
   // Rule 9: Search Console clicks that look automated.
   const gsc = await readSetting<SiteGsc>("gsc");
   for (const date of dates) {

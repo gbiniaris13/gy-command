@@ -449,7 +449,8 @@ function Chart({ buckets, series, kind, selected, onSelect, format, lowerIsBette
 // this section is read from `logbook_clean`; nothing above it changed.
 
 type MarkKind = CleanMark["kind"];
-const PEOPLE_KINDS: MarkKind[] = ["gap", "ai-undercount", "parity"];
+const PEOPLE_KINDS: MarkKind[] = ["gap", "ai-undercount", "parity", "measurement"];
+const REQUEST_KINDS: MarkKind[] = ["gap", "ai-undercount", "parity"];
 const GOOGLE_KINDS: MarkKind[] = ["gap", "gsc-automation"];
 
 // Notes for chart buckets that are days, weeks (id = Monday) or months
@@ -520,6 +521,7 @@ const KIND_LABEL: Record<MarkKind, string> = {
   "ai-undercount": "«Από AI» υποεκτίμηση",
   "gsc-automation": "πιθανά κλικ αυτοματισμού στο Search Console",
   parity: "δεν ταιριάζει με το site",
+  measurement: "αλλαγή μέτρησης, πριν και μετά δεν μετριούνται ίδια",
 };
 
 function CleanSection({ clean, days, gsc }: { clean: LogbookClean | null; days: Record<string, DayCounts>; gsc: Record<string, GscDay> }) {
@@ -1044,7 +1046,7 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
             onSelect={(id) => setSelected(id)}
             format={fmt}
             lowerIsBetter={metric === "position"}
-            marks={buildMarks(clean, buckets.map((b) => b.id), metric === "people" || metric === "requests" ? PEOPLE_KINDS : GOOGLE_KINDS)}
+            marks={buildMarks(clean, buckets.map((b) => b.id), metric === "people" ? PEOPLE_KINDS : metric === "requests" ? REQUEST_KINDS : GOOGLE_KINDS)}
           />
         </div>
         <p className="mt-2 text-xs" style={{ color: INK3 }}>

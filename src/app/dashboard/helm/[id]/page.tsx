@@ -31,6 +31,10 @@ import { agencyAlreadySent } from "@/lib/helm/agency";
 import { readAiSource } from "@/lib/helm/ai-source";
 import { readYachtInMind } from "@/lib/helm/yacht-in-mind";
 import YachtInMind from "./YachtInMind";
+import ClientClock from "./ClientClock";
+import { clientZones } from "@/lib/helm/client-clock";
+import { askedNotOnCard, askedYachts } from "@/lib/helm/yacht-asked";
+import { flagsFor } from "@/lib/helm/fleet-flags";
 
 export const dynamic = "force-dynamic";
 
@@ -102,6 +106,14 @@ export default async function HelmDetailPage({
   // opening a request feels continuous (George 2026-07-17: "κάνε φιλικό το μέσα").
   const pc = phoneCountry(r.client_whatsapp);
   const isAgent = r.request_type === "travel_agent";
+  // 2026-12-03, internal only: the client's local time from the phone they
+  // gave us, the yacht they asked for that is not on this card, and facts of
+  // our own fleet that still need confirming.
+  const renderedAt = new Date().getTime();
+  const zones = clientZones(readFollowupSettings(r.extraction).tz, r.client_whatsapp);
+  const asked = askedNotOnCard(r.extraction, r.brief);
+  const cardYachtNames = ((r.extraction as { yachts?: { name?: string }[] } | null)?.yachts ?? []).map((y) => y?.name);
+  const fleetFlags = flagsFor([...askedYachts(r.extraction, r.brief), ...cardYachtNames]);
   const hasYachts = !!(r.extraction && (r.extraction as { yachts?: unknown[] }).yachts?.length);
   const proposalSent = !!r.gmail_thread_id || ["sent", "in_conversation", "negotiating", "won"].includes(r.status);
   const onNewsletter = await isEmailOnNewsletter(r.client_email);
@@ -164,6 +176,7 @@ export default async function HelmDetailPage({
             Ref {refCode(r.created_at)}
           </span>
         </div>
+        {zones && <ClientClock zones={zones} at={renderedAt} />}
       </header>
 
       {/* the brief */}
@@ -211,6 +224,16 @@ export default async function HelmDetailPage({
         {/* 2026-12-03: next to "Charter experience" (in the brief above) and
             "what they looked at" (below). Highlighted when filled. */}
         <YachtInMind key={readYachtInMind(r.extraction)} requestId={r.id} initial={readYachtInMind(r.extraction)} />
+        {asked.missing.length > 0 && (
+          <div role="status" style={{ marginTop: 12, padding: "10px 12px", background: "#FDF3E7", border: "1px solid #D9A35B", color: "#7A3E00", fontSize: 13.5, lineHeight: 1.55 }}>
+            They asked for <b style={{ fontWeight: 600 }}>{asked.missing.join(", ")}</b>. It is not among the {asked.onCard} {asked.onCard === 1 ? "yacht" : "yachts"} on this card.
+          </div>
+        )}
+        {fleetFlags.map((fl) => (
+          <div key={`${fl.yacht}-${fl.field}`} role="status" style={{ marginTop: 12, padding: "10px 12px", background: "#FDF3E7", border: "1px solid #D9A35B", color: "#7A3E00", fontSize: 13.5, lineHeight: 1.55 }}>
+            <b style={{ fontWeight: 600 }}>{fl.yacht}</b>: {fl.text}
+          </div>
+        ))}
         {aiSource && (
           <div style={{ marginTop: 12, padding: "8px 12px", background: "#0D1B2A", color: "#F8F5EC", fontSize: 12.5, letterSpacing: 0.3 }}>
             Found us through <b style={{ fontWeight: 600 }}>{aiSource.assistant}</b>

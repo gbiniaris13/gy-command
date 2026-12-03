@@ -22,8 +22,11 @@ interface SessionContact {
 // visitor-intelligence migration ran in Supabase and were captured
 // by the upgraded VisitorTracker. Pre-migration rows just leave them
 // undefined/null; UI checks before rendering.
-interface VisitorSession {
+export interface VisitorSession {
   id: string;
+  // 2026-12-03: the Logbook's rule, applied on the server.
+  kind?: "person" | "machine" | "own";
+  private_relay?: boolean;
   session_id: string | null;
   visitor_id?: string | null;
   contact_id: string | null;
@@ -85,18 +88,19 @@ interface VisitorSession {
   contact: SessionContact | null;
 }
 
-interface TopYacht {
-  name: string;
-  count: number;
+interface Stats {
+  today: number;
+  week: number;
+  hot: number;
+  captured: number;
+  machinesToday: number;
+  machinesWeek: number;
 }
 
 interface Props {
   initialSessions: VisitorSession[];
-  visitorsToday: number;
-  visitorsWeek: number;
-  hotLeads: number;
-  captured: number;
-  topYachts: TopYacht[];
+  initialStats: Stats;
+  failed?: boolean;
 }
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
@@ -186,31 +190,39 @@ function isHotLeadSignal(session: VisitorSession): boolean {
 
 // ─── Component ─────────────────────────────────────────────────────────────
 
-export default function VisitorsClient({
-  initialSessions,
-  visitorsToday,
-  visitorsWeek,
-  hotLeads,
-  captured,
-  topYachts,
-}: Props) {
-  const [sessions, setSessions] = useState<VisitorSession[]>(initialSessions);
-  const [stats, setStats] = useState({
-    today: visitorsToday,
-    week: visitorsWeek,
-    hot: hotLeads,
-    captured,
-  });
+export default function VisitorsClient({ initialSessions, initialStats, failed = false }: Props) {
+  const [all, setSessions] = useState<VisitorSession[]>(initialSessions);
+  const [stats, setStats] = useState<Stats>(initialStats);
+  const [showMachines, setShowMachines] = useState(false);
+  const [readFailed, setReadFailed] = useState(failed);
+  const people = all.filter((s) => (s.kind ?? "person") === "person");
+  const machines = all.length - people.length;
+  const sessions = showMachines ? all : people;
+  const yachtCounts: Record<string, number> = {};
+  for (const s of people) {
+    for (const y of s.yachts_viewed) {
+      const name = typeof y === "string" ? y : y.name;
+      if (name) yachtCounts[name] = (yachtCounts[name] || 0) + 1;
+    }
+  }
+  const topYachts = Object.entries(yachtCounts)
+    .sort((x, y) => y[1] - x[1])
+    .slice(0, 5)
+    .map(([name, count]) => ({ name, count }));
   const [lastRefresh, setLastRefresh] = useState(Date.now());
 
   // Auto-refresh every 30s
+  // Paused while the tab is hidden: a page left open must not spend the free
+  // database's monthly traffic.
   const refresh = useCallback(async () => {
+    if (document.hidden) return;
     try {
-      const res = await fetch("/api/crm/sessions?limit=50", { cache: "no-store" });
+      const res = await fetch("/api/crm/sessions?limit=100", { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
         if (data.sessions) setSessions(data.sessions);
         if (data.stats) setStats(data.stats);
+        setReadFailed(false);
       }
     } catch {
       // Silently fail on refresh
@@ -227,13 +239,13 @@ export default function VisitorsClient({
     {
       label: "Visitors Today",
       value: String(stats.today),
-      sub: "unique sessions",
+      sub: `people, ${stats.machinesToday} machine visits left out`,
       color: "text-blue-400",
     },
     {
       label: "This Week",
       value: String(stats.week),
-      sub: "total sessions",
+      sub: `people, ${stats.machinesWeek} machine visits left out`,
       color: "text-emerald-400",
     },
     {
@@ -296,9 +308,21 @@ export default function VisitorsClient({
       <div className="grid grid-cols-3 gap-6">
         {/* Visitor Feed (2 cols) */}
         <div className="col-span-2 rounded-xl border border-white/5 bg-[#1B2B3A] p-6">
-          <h2 className="mb-5 font-[family-name:var(--font-montserrat)] text-lg font-semibold text-[#F8F5F0]">
-            Visitor Feed
-          </h2>
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-[family-name:var(--font-montserrat)] text-lg font-semibold text-[#F8F5F0]">
+              Visitor Feed
+            </h2>
+            {machines > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowMachines((v) => !v)}
+                className="min-h-[36px] rounded border border-white/15 px-3 py-1 text-xs text-[#F8F5F0]/70 hover:bg-white/5"
+              >
+                {showMachines ? "People only" : `Show ${machines} machine or own visits`}
+              </button>
+            )}
+          </div>
+          {readFailed && <p className="mb-3 text-xs text-red-300">The visits could not be read. The page tries again every 30 seconds.</p>}
           {sessions.length === 0 ? (
             <div className="flex h-48 items-center justify-center">
               <p className="text-sm text-[#F8F5F0]/30">No visitor sessions yet</p>
@@ -323,7 +347,14 @@ export default function VisitorsClient({
                         <span className="text-sm font-medium text-[#F8F5F0]">
                           {session.country ?? "Unknown"}
                         </span>
-                        {(session.city || session.region) && (
+                        {session.private_relay ? (
+                          <span
+                            className="text-xs text-[#F8F5F0]/55"
+                            title={`The network reports ${session.city ?? "no city"}, but that is Apple's relay, not the person`}
+                          >
+                            Private Relay, city not theirs
+                          </span>
+                        ) : (session.city || session.region) && (
                           <span className="text-xs text-[#F8F5F0]/40">
                             {[session.city, session.region, session.postal]
                               .filter(Boolean)
@@ -391,7 +422,17 @@ export default function VisitorsClient({
                             VPN
                           </span>
                         )}
-                        {session.ip_is_hosting && (
+                        {session.kind === "machine" && (
+                          <span className="inline-flex items-center rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#F8F5F0]/55">
+                            machine
+                          </span>
+                        )}
+                        {session.kind === "own" && (
+                          <span className="inline-flex items-center rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#F8F5F0]/55">
+                            own visit
+                          </span>
+                        )}
+                        {session.ip_is_hosting && !session.private_relay && session.kind !== "machine" && (
                           <span
                             className="inline-flex items-center gap-1 rounded-full bg-red-400/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-red-300"
                             title="Hosting / datacenter IP — likely automated traffic"
