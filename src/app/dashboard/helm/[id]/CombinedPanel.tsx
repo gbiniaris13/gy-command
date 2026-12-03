@@ -7,13 +7,16 @@
 // surname is present. The route computes each yacht in code, sorts the
 // shortlist cheapest -> priciest by all-in, and assembles ONE combined PDF.
 
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createBrowserClient } from "@supabase/ssr";
 import SeasonProration from "./SeasonProration";
 import PricingExtras from "./PricingExtras";
 import TermsEditor, { type TermsState, EMPTY_TERMS, termsStateFromObject, termsObjectFromState } from "./TermsEditor";
 import { allInNumber, type PricingInput } from "@/lib/helm/pricing";
+import { feeLabel, readSeasonalRates } from "@/lib/helm/seasonal";
+import CardBoundary from "./CardBoundary";
+import { keepWork, panelMounted, panelUnmounted, recoverWork } from "./work-stash";
 
 // Never crash on a non-JSON response (e.g. Vercel's plain-text 413 "Request
 // Entity Too Large"). Returns a friendly { error } message instead of throwing
@@ -43,7 +46,8 @@ type YachtExtraction = {
   spec_line: Field<string>;
   pricing: Record<string, Field<number | string>>;
   extras?: YachtExtras;
-  seasonal_rates: { label: string; fee: number; snippet: string }[];
+  /** As saved by the extractor: read it only through lib/helm/seasonal. */
+  seasonal_rates?: unknown;
   dates?: { from?: Field<string>; to?: Field<string> };
   embarkation?: Field<string>;
   disembarkation?: Field<string>;
@@ -271,11 +275,11 @@ function seedPx(y?: YachtExtraction): Record<string, string> {
   }
   // Pre-fill day-charter labels (and amounts, if quoted) from two extracted rates
   // (e.g. "Half day (5h)" / "Full day (8h)") so the broker just confirms prices.
-  const sr = y?.seasonal_rates || [];
+  const sr = readSeasonalRates(y?.seasonal_rates);
   if (sr.length >= 2) {
-    o.half_day_label = sr[0].label || ""; o.full_day_label = sr[1].label || "";
-    if (Number(sr[0].fee) > 0) o.half_day_rate = String(sr[0].fee);
-    if (Number(sr[1].fee) > 0) o.full_day_rate = String(sr[1].fee);
+    o.half_day_label = sr[0].label; o.full_day_label = sr[1].label;
+    if (sr[0].fee !== null) o.half_day_rate = String(sr[0].fee);
+    if (sr[1].fee !== null) o.full_day_rate = String(sr[1].fee);
   }
   return o;
 }
@@ -294,17 +298,69 @@ function seedStates(ex: CombinedExtraction | null): YState[] {
   }));
 }
 
+// A saved review row is restored as it was, but never trusted blindly: a draft
+// written before a field existed must not be able to crash the page.
+function safeRow(row: YState, seed: YState): YState {
+  const r = (row && typeof row === "object" ? row : seed) as YState;
+  // A row with no prices at all (only a name was ever stored): the extracted
+  // numbers stand, exactly as on a first open.
+  const hasPx = !!r.px && typeof r.px === "object";
+  const px: Record<string, string> = {};
+  for (const k of Object.keys(seed.px)) px[k] = k === "currency" ? "EUR" : "";
+  for (const [k, v] of Object.entries(hasPx ? r.px : seed.px)) if (v !== null && v !== undefined) px[k] = String(v);
+  const vessel = { ...seed.vessel, ...(r.vessel ?? {}) };
+  for (const k of Object.keys(vessel) as (keyof YState["vessel"])[]) vessel[k] = hasPx && r.vessel ? String(r.vessel[k] ?? "") : String(r.vessel?.[k] ?? seed.vessel[k]);
+  return {
+    ...(hasPx ? r : { ...seed, ...r }), px, vessel,
+    priceMode: r.priceMode || seed.priceMode,
+    resolved: Array.isArray(r.resolved) ? r.resolved : [],
+    ...(r.extras ? {
+      extras: {
+        payable_at_base: (Array.isArray(r.extras.payable_at_base) ? r.extras.payable_at_base : [])
+          .map((p) => ({ label: String(p?.label ?? ""), amount: String(p?.amount ?? "") })),
+        security_deposit: String(r.extras.security_deposit ?? ""),
+        free_onboard: String(r.extras.free_onboard ?? ""),
+      },
+    } : {}),
+  };
+}
+
+function cardName(y?: YachtExtraction | null, s?: YState | null): string {
+  return s?.vessel?.name || y?.vessel_name?.value || "(unnamed)";
+}
+
+// What comes back after a page error (see work-stash.ts). Only when it is the
+// same proposal: the yachts on file are still the first ones in the kept copy.
+type Work = {
+  ex: CombinedExtraction | null; ys: YState[]; media: Record<string, MediaEntry>; featuredIdx: number | null;
+  weeks: WeekState[]; coverLine: string; salonVideo: string; salonVideoOff: boolean;
+  charterType: CharterType; crewNote: string; terms: TermsState; whiteLabel: boolean; moreText: string;
+};
+function recoverFor(key: string, current: CombinedExtraction | null): Work | null {
+  const w = recoverWork<Work>(key);
+  if (!w) return null;
+  const names = (e: CombinedExtraction | null) => (Array.isArray(e?.yachts) ? e.yachts : []).map((y) => String(y?.vessel_name?.value ?? ""));
+  const kept = names(w.ex);
+  return names(current).every((n, i) => kept[i] === n) ? w : null;
+}
+
 // Single source of truth for a yacht's PricingInput — used by BOTH the live
 // preview and the generate payload, so they are always identical.
 function pricingOf(px: Record<string, string>, mode: PriceMode): PricingInput {
-  const num = (x: string) => (x.trim() === "" ? null : Number(x.replace(/[^0-9.\-]/g, "")));
+  // Older drafts can lack a field, or hold a number: read anything, never throw.
+  const num = (x: unknown) => {
+    const t = String(x ?? "").trim();
+    if (t === "") return null;
+    const n = Number(t.replace(/[^0-9.\-]/g, ""));
+    return Number.isFinite(n) ? n : null;
+  };
   return {
     mode,
     currency: px.currency || "EUR",
     charter_fee: num(px.charter_fee),
     apa_pct: num(px.apa_pct), apa_amount: num(px.apa_amount),
     vat_pct: num(px.vat_pct), vat_amount: num(px.vat_amount),
-    extras_text: px.extras_text.trim() || null,
+    extras_text: String(px.extras_text ?? "").trim() || null,
     all_inclusive_total: num(px.all_inclusive_total),
     discount_pct: num(px.discount_pct),
     relocation_fee: /[0-9]/.test(px.relocation_fee || "") ? num(px.relocation_fee) : null,
@@ -334,76 +390,82 @@ export default function CombinedPanel({
   initialWhiteLabel: boolean;
 }) {
   const router = useRouter();
-  const [ex, setEx] = useState<CombinedExtraction | null>(initialExtraction);
-  const [whiteLabel, setWhiteLabel] = useState(initialWhiteLabel);
+  const workKey = `combined:${requestId}`;
+  const [recovered] = useState<Work | null>(() => recoverFor(workKey, initialExtraction));
+  const [ex, setEx] = useState<CombinedExtraction | null>(recovered?.ex ?? initialExtraction);
+  const [whiteLabel, setWhiteLabel] = useState(recovered?.whiteLabel ?? initialWhiteLabel);
   // Charter type + crew note are proposal-level (one per combined PDF). Charter
   // type is seeded from the OWNER's persisted choice if present, else from the
   // AI's auto-detected suggestion (suggested_charter_type), else weekly — the
   // owner confirms / changes it in the selector. Sent in the generate body.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [charterType, setCharterType] = useState<CharterType>(
-    ((initialExtraction as any)?.charter_type as CharterType)
+    recovered?.charterType
+    ?? ((initialExtraction as any)?.charter_type as CharterType)
     ?? (initialExtraction?.suggested_charter_type as CharterType)
     ?? "weekly",
   );
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const [crewNote, setCrewNote] = useState<string>(((initialExtraction as any)?.crew_note as string) ?? "");
+  const [crewNote, setCrewNote] = useState<string>(recovered?.crewNote ?? ((initialExtraction as any)?.crew_note as string) ?? "");
   // OWNER-SELECTABLE last-page terms editor state. Seeded from the OWNER's
   // persisted terms if present, else PRE-FILLED from the AI's suggested_terms
   // (the owner edits / clears — never auto-final).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [terms, setTerms] = useState<TermsState>(() =>
-    termsStateFromObject((initialExtraction as any)?.terms ?? initialExtraction?.suggested_terms),
+    recovered?.terms ?? termsStateFromObject((initialExtraction as any)?.terms ?? initialExtraction?.suggested_terms),
   );
   // Restore a saved review draft when it matches the current extraction
   // (same yacht count); otherwise seed fresh from the extraction.
   const [ys, setYs] = useState<YState[]>(() => {
+    if (recovered) return recovered.ys;
     const d = initialDraft;
     const seeds = seedStates(initialExtraction);
     if (d && d.mode === "combined" && Array.isArray(d.yachts) && d.yachts.length > 0) {
-      if (d.yachts.length === seeds.length) return d.yachts as YState[];
+      if (d.yachts.length === seeds.length) return (d.yachts as YState[]).map((row, i) => safeRow(row, seeds[i]));
       // Counts differ (yachts were added, or a new edition replaced them):
       // keep George's row only where it still describes the same yacht, seed
       // the rest from the extraction. Never a stale row on a different yacht.
       const nm = (x: unknown) => String(x ?? "").trim().toLowerCase().replace(/\s+/g, " ");
       return seeds.map((sd, i) => {
         const row = (d.yachts as YState[])[i];
-        return row && nm(row.vessel?.name) === nm(sd.vessel.name) ? row : sd;
+        return row && nm(row.vessel?.name) === nm(sd.vessel.name) ? safeRow(row, sd) : sd;
       });
     }
     return seeds;
   });
-  const [media, setMedia] = useState<Record<string, MediaEntry>>(initialMedia || {});
+  const [media, setMedia] = useState<Record<string, MediaEntry>>(recovered?.media ?? (initialMedia || {}));
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [featuredIdx, setFeaturedIdx] = useState<number | null>(
-    typeof (initialExtraction as any)?.featured_index === "number" ? (initialExtraction as any).featured_index : null,
+    recovered ? recovered.featuredIdx : typeof (initialExtraction as any)?.featured_index === "number" ? (initialExtraction as any).featured_index : null,
   );
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Edition settings drawer (cover line, video, itineraries, another supplier).
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [savedMsg, setSavedMsg] = useState<string | null>(
+    recovered ? "The page had a display error. Your unsaved edits are back - press Save draft to keep them." : null,
+  );
   // "Keep only these": George types the yachts he is sending; every other card
   // is EXCLUDED (dimmed, left out of the PDF - nothing deleted), and any typed
   // name that is not on the proposal at all is named back to him.
   const [keepOnly, setKeepOnly] = useState("");
   const [keepMsg, setKeepMsg] = useState<string | null>(null);
-  const [moreText, setMoreText] = useState("");
+  const [moreText, setMoreText] = useState(recovered?.moreText ?? "");
   // George's itinerary pages — restored from the draft independently of the
   // yacht-count check (they never depend on the extraction shape).
   const [weeks, setWeeks] = useState<WeekState[]>(
-    Array.isArray(initialDraft?.weeks) ? initialDraft!.weeks!.slice(0, WEEK_LIMITS.weeks) : [],
+    recovered ? recovered.weeks : Array.isArray(initialDraft?.weeks) ? initialDraft!.weeks!.slice(0, WEEK_LIMITS.weeks) : [],
   );
   // George's cover sub-line (the words under the client's name on the cover).
   // 100 chars = two elegant centered lines, measured. Empty => guarded auto line.
   const [coverLine, setCoverLine] = useState<string>(
-    typeof initialDraft?.cover_line === "string" ? initialDraft.cover_line.slice(0, 100) : "",
+    recovered ? recovered.coverLine : typeof initialDraft?.cover_line === "string" ? initialDraft.cover_line.slice(0, 100) : "",
   );
   // Optional personal video for the Salon page ("A personal word from George").
   // Stored in review_draft.salon_video; the Salon embeds YouTube/Vimeo/Loom or
   // plays a direct mp4. Empty => the Salon simply has no video block.
   const [salonVideo, setSalonVideo] = useState<string>(
-    typeof (initialDraft as { salon_video?: unknown } | null)?.salon_video === "string"
+    recovered ? recovered.salonVideo : typeof (initialDraft as { salon_video?: unknown } | null)?.salon_video === "string"
       ? String((initialDraft as { salon_video?: string }).salon_video)
       : "",
   );
@@ -411,8 +473,16 @@ export default function CombinedPanel({
   // "No video this time" — hides the video block on the client's Salon
   // without deleting the saved link.
   const [salonVideoOff, setSalonVideoOff] = useState<boolean>(
-    (initialDraft as { salon_video_off?: unknown } | null)?.salon_video_off === true,
+    recovered ? recovered.salonVideoOff : (initialDraft as { salon_video_off?: unknown } | null)?.salon_video_off === true,
   );
+  // Keep the work in this tab's memory, so an error on the page can never eat it.
+  useEffect(() => {
+    keepWork(workKey, { ex, ys, media, featuredIdx, weeks, coverLine, salonVideo, salonVideoOff, charterType, crewNote, terms, whiteLabel, moreText } satisfies Work);
+  });
+  useLayoutEffect(() => {
+    panelMounted(workKey);
+    return () => panelUnmounted(workKey);
+  }, [workKey]);
   const [videoBusy, setVideoBusy] = useState(false);
   const [videoMsg, setVideoMsg] = useState<string | null>(null);
   // Fold each yacht card so 17 vessels read as a calm list, not a wall of
@@ -600,7 +670,7 @@ export default function CombinedPanel({
   function hasFee(i: number): boolean {
     const s = ys[i]; if (!s) return false;
     if (s.priceMode === "day_charter") return Number(s.px.half_day_rate) > 0 || Number(s.px.full_day_rate) > 0;
-    return s.priceMode === "all_inclusive" ? Number(s.px.all_inclusive_total) > 0 : (!!s.px.charter_fee.trim() || !!s.px.extras_text.trim());
+    return s.priceMode === "all_inclusive" ? Number(s.px.all_inclusive_total) > 0 : (!!s.px.charter_fee?.trim() || !!s.px.extras_text?.trim());
   }
   function yachtReady(i: number): boolean {
     return hasFee(i) && stopFlagsFor(i).every((f) => ys[i].resolved.includes(f.code));
@@ -1010,14 +1080,24 @@ export default function CombinedPanel({
               <button type="button" onClick={() => setAllCards(false)} style={{ ...ghostBtn, padding: "4px 10px", fontSize: 9 }}>Collapse all</button>
             </div>
           )}
-          {ex.yachts.map((y, i) => {
+          {ex.yachts.map((y, i) => (
+            // Each card on its own: if one cannot be drawn, only that one says so.
+            <CardBoundary key={i} title={`Yacht ${i + 1}: ${cardName(y, ys[i])}`} what="yacht card" resetKey={ys[i]}
+              actions={ys[i] ? (
+                <button type="button" onClick={() => patchY(i, { excluded: !ys[i].excluded })} disabled={busy !== null}
+                  style={{ ...ghostBtn, padding: "6px 12px", fontSize: 9 }}>
+                  {ys[i].excluded ? "Include again" : "Exclude from the proposal"}
+                </button>
+              ) : null}
+            >{() => {
             const s = ys[i]; if (!s) return null;
+            const seasonalRates = readSeasonalRates(y.seasonal_rates);
             const stops = stopFlagsFor(i);
             const warns = (y.flags || []).filter((f) => !STOP_CODES.has(f.code));
             const ready = yachtReady(i);
             const m = media[String(i)] || {};
             return (
-              <div key={i} style={{ ...yachtBox, borderColor: s.excluded ? "rgba(13,27,42,0.1)" : ready ? "rgba(58,107,71,0.5)" : "rgba(13,27,42,0.12)", opacity: s.excluded ? 0.55 : 1 }}>
+              <div style={{ ...yachtBox, borderColor: s.excluded ? "rgba(13,27,42,0.1)" : ready ? "rgba(58,107,71,0.5)" : "rgba(13,27,42,0.12)", opacity: s.excluded ? 0.55 : 1 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <div style={{ fontSize: 11, letterSpacing: 1.5, textTransform: "uppercase", color: "#0D1B2A", fontWeight: 600, textDecoration: s.excluded ? "line-through" : "none" }}>
                     Yacht {i + 1}: {s.vessel.name || y.vessel_name?.value || "(unnamed)"}
@@ -1192,18 +1272,20 @@ export default function CombinedPanel({
 
                 {/* seasonal rates: pick one (whole charter in one season), or split by day across seasons.
                     Hidden in Day charter mode — there the two rates ARE the pricing, not a season split. */}
-                {y.seasonal_rates?.length > 0 && s.priceMode !== "day_charter" && (
+                {seasonalRates.length > 0 && s.priceMode !== "day_charter" && (
                   <div style={{ margin: "8px 0" }}>
                     <div style={fieldLabel}>Seasonal rates — pick the one for these dates, or split by day if it spans seasons</div>
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
-                      {y.seasonal_rates.map((sr, k) => (
-                        <button key={k} type="button" onClick={() => patchY(i, { px: { ...s.px, charter_fee: String(sr.fee) } })} style={chipBtn}>
-                          {sr.label}: € {sr.fee.toLocaleString("en-US")}
+                      {seasonalRates.map((sr, k) => (
+                        <button key={k} type="button" disabled={sr.fee === null} title={sr.snippet || undefined}
+                          onClick={() => { if (sr.fee !== null) patchY(i, { px: { ...s.px, charter_fee: String(sr.fee) } }); }}
+                          style={sr.fee === null ? { ...chipBtn, opacity: 0.55, cursor: "default" } : chipBtn}>
+                          {sr.label}: {feeLabel(sr.fee)}
                         </button>
                       ))}
                     </div>
                     <SeasonProration
-                      rates={y.seasonal_rates}
+                      rates={seasonalRates}
                       onApply={(total) => patchY(i, { px: { ...s.px, charter_fee: String(total) } })}
                     />
                   </div>
@@ -1364,7 +1446,8 @@ export default function CombinedPanel({
                 </>)}
               </div>
             );
-          })}
+            }}</CardBoundary>
+          ))}
 
           {/* Edition settings (2026-10-03): cover line, video, itinerary pages
               and a second supplier, folded into one drawer under the cards. */}

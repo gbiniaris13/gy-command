@@ -76,7 +76,8 @@ export type ComputedPricing = {
 export function fmtEur(n: number | string | null | undefined): string {
   if (n === null || n === undefined) return "";
   const num = typeof n === "number" ? n : Number(n);
-  if (Number.isNaN(num)) return String(n);
+  // Words ("TBA") pass through; a broken number prints nothing, never "NaN".
+  if (!Number.isFinite(num)) return typeof n === "string" ? n : "";
   let s: string;
   if (Math.abs(num - Math.round(num)) < 0.005) {
     s = Math.round(num).toLocaleString("en-US");
@@ -146,6 +147,7 @@ export function allInNumber(p?: PricingInput | null): number | null {
 function pct(v: number | null | undefined): string {
   if (v === null || v === undefined) return "";
   const num = Number(v);
+  if (!Number.isFinite(num)) return "";
   return Math.abs(num - Math.trunc(num)) < 1e-9 ? `${Math.trunc(num)}%` : `${num}%`;
 }
 

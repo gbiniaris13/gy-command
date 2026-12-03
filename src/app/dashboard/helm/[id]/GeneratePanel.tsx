@@ -9,12 +9,14 @@
 //  2. Every number shows its EXACT supplier snippet beside it for a 5-second
 //     eyeball check.
 
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import SeasonProration from "./SeasonProration";
 import PricingExtras from "./PricingExtras";
 import TermsEditor, { type TermsState, EMPTY_TERMS, termsStateFromObject, termsObjectFromState } from "./TermsEditor";
 import type { PricingInput } from "@/lib/helm/pricing";
+import { feeLabel, readSeasonalRates } from "@/lib/helm/seasonal";
+import { keepWork, panelMounted, panelUnmounted, recoverWork } from "./work-stash";
 
 // A non-JSON body is the platform talking, not our route (a 504 = the
 // function's 5-minute ceiling). Never let res.json() throw "Unexpected token".
@@ -36,7 +38,8 @@ type Extraction = {
   vessel_type: Field<string>;
   spec_line: Field<string>;
   pricing: Record<string, Field<number | string>>;
-  seasonal_rates: { label: string; fee: number; snippet: string }[];
+  /** As saved by the extractor: read it only through lib/helm/seasonal. */
+  seasonal_rates?: unknown;
   dates: { from: Field<string>; to: Field<string> };
   embarkation?: Field<string>;
   disembarkation?: Field<string>;
@@ -114,14 +117,20 @@ function ConfBadge({ c }: { c: Confidence }) {
 // Single source of truth for the PricingInput — used by the live preview and
 // the generate payload, so they are always identical.
 function pricingOf(px: Record<string, string>, mode: PMode): PricingInput {
-  const num = (x: string) => (x.trim() === "" ? null : Number(x.replace(/[^0-9.\-]/g, "")));
+  // Older drafts can lack a field, or hold a number: read anything, never throw.
+  const num = (x: unknown) => {
+    const t = String(x ?? "").trim();
+    if (t === "") return null;
+    const n = Number(t.replace(/[^0-9.\-]/g, ""));
+    return Number.isFinite(n) ? n : null;
+  };
   return {
     mode,
     currency: px.currency || "EUR",
     charter_fee: num(px.charter_fee),
     apa_pct: num(px.apa_pct), apa_amount: num(px.apa_amount),
     vat_pct: num(px.vat_pct), vat_amount: num(px.vat_amount),
-    extras_text: px.extras_text.trim() || null,
+    extras_text: String(px.extras_text ?? "").trim() || null,
     all_inclusive_total: num(px.all_inclusive_total),
     discount_pct: num(px.discount_pct),
     relocation_fee: /[0-9]/.test(px.relocation_fee || "") ? num(px.relocation_fee) : null,
@@ -133,6 +142,12 @@ function pricingOf(px: Record<string, string>, mode: PMode): PricingInput {
     full_day_label: mode === "day_charter" ? ((px.full_day_label || "").trim() || null) : null,
   };
 }
+
+// What comes back after a page error (see work-stash.ts).
+type Work = {
+  ex: Extraction | null; px: Record<string, string>; priceMode: PMode; vessel: SingleVessel; resolved: string[];
+  charterType: CharterType; crewNote: string; terms: TermsState; whiteLabel: boolean;
+};
 
 type SingleVessel = { name: string; type: string; spec_line: string; period_line: string; price_sub: string; embarkation: string; disembarkation: string; date_from: string; date_to: string };
 
@@ -152,14 +167,16 @@ export default function GeneratePanel({
   initialWhiteLabel: boolean;
 }) {
   const router = useRouter();
-  const [ex, setEx] = useState<Extraction | null>(initialExtraction);
-  const [whiteLabel, setWhiteLabel] = useState(initialWhiteLabel);
+  const workKey = `single:${requestId}`;
+  const [recovered] = useState<Work | null>(() => recoverWork<Work>(workKey));
+  const [ex, setEx] = useState<Extraction | null>(recovered?.ex ?? initialExtraction);
+  const [whiteLabel, setWhiteLabel] = useState(recovered?.whiteLabel ?? initialWhiteLabel);
   // Charter type + crew note, seeded from the persisted extraction (default
   // weekly). Sent in the generate POST body alongside the pricing.
-  const [charterType, setCharterType] = useState<CharterType>(initialExtraction?.charter_type ?? "weekly");
-  const [crewNote, setCrewNote] = useState<string>(initialExtraction?.crew_note ?? "");
+  const [charterType, setCharterType] = useState<CharterType>(recovered?.charterType ?? initialExtraction?.charter_type ?? "weekly");
+  const [crewNote, setCrewNote] = useState<string>(recovered?.crewNote ?? initialExtraction?.crew_note ?? "");
   // OWNER-SELECTABLE last-page terms editor state, seeded from extraction.terms.
-  const [terms, setTerms] = useState<TermsState>(() => termsStateFromObject(initialExtraction?.terms));
+  const [terms, setTerms] = useState<TermsState>(() => recovered?.terms ?? termsStateFromObject(initialExtraction?.terms));
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -172,7 +189,7 @@ export default function GeneratePanel({
     }
     // Day-charter convenience: pre-fill the two rate labels + any first/second
     // seasonal rate as the half/full-day amounts (all still freely editable).
-    const sr = e?.seasonal_rates ?? [];
+    const sr = readSeasonalRates(e?.seasonal_rates);
     if (!o.half_day_label) o.half_day_label = "Half day (5h)";
     if (!o.full_day_label) o.full_day_label = "Full day (8h)";
     if (!o.half_day_rate && sr[0]?.fee) o.half_day_rate = String(sr[0].fee);
@@ -181,9 +198,11 @@ export default function GeneratePanel({
   };
   // Restore a saved single-yacht review draft on load (else seed from extraction).
   const draft = (initialDraft && initialDraft.mode === "single") ? initialDraft : null;
-  const [px, setPx] = useState<Record<string, string>>(draft?.px ?? seedPrice(initialExtraction));
-  const [priceMode, setPriceMode] = useState<PMode>(draft?.priceMode ?? initialExtraction?.suggested_mode ?? "breakdown");
-  const [vessel, setVessel] = useState<SingleVessel>(draft?.vessel ?? {
+  const [px, setPx] = useState<Record<string, string>>(() => recovered?.px ?? (draft?.px && typeof draft.px === "object"
+    ? Object.fromEntries(Object.entries(draft.px).map(([k, v]) => [k, String(v ?? "")]))
+    : seedPrice(initialExtraction)));
+  const [priceMode, setPriceMode] = useState<PMode>(recovered?.priceMode ?? draft?.priceMode ?? initialExtraction?.suggested_mode ?? "breakdown");
+  const [vessel, setVessel] = useState<SingleVessel>(recovered?.vessel ?? draft?.vessel ?? {
     name: initialExtraction?.vessel_name?.value || "",
     type: initialExtraction?.vessel_type?.value || "",
     spec_line: initialExtraction?.spec_line?.value || "",
@@ -194,8 +213,18 @@ export default function GeneratePanel({
     date_from: initialExtraction?.dates?.from?.value || "",
     date_to: initialExtraction?.dates?.to?.value || "",
   });
-  const [resolved, setResolved] = useState<Set<string>>(new Set(draft?.resolved ?? []));
-  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [resolved, setResolved] = useState<Set<string>>(new Set(recovered?.resolved ?? (Array.isArray(draft?.resolved) ? draft.resolved : [])));
+  const [savedMsg, setSavedMsg] = useState<string | null>(
+    recovered ? "The page had a display error. Your unsaved edits are back - press Save draft to keep them." : null,
+  );
+  // Keep the work in this tab's memory, so an error on the page can never eat it.
+  useEffect(() => {
+    keepWork(workKey, { ex, px, priceMode, vessel, resolved: [...resolved], charterType, crewNote, terms, whiteLabel } satisfies Work);
+  });
+  useLayoutEffect(() => {
+    panelMounted(workKey);
+    return () => panelUnmounted(workKey);
+  }, [workKey]);
 
   async function saveDraft() {
     setBusy("savedraft"); setError(null); setSavedMsg(null);
@@ -219,7 +248,7 @@ export default function GeneratePanel({
   const allStopResolved = stopFlags.every((f) => resolved.has(f.code));
   const hasFee = priceMode === "day_charter"
     ? (Number(px.half_day_rate) > 0 || Number(px.full_day_rate) > 0)
-    : priceMode === "all_inclusive" ? Number(px.all_inclusive_total) > 0 : (!!px.charter_fee.trim() || !!px.extras_text.trim());
+    : priceMode === "all_inclusive" ? Number(px.all_inclusive_total) > 0 : (!!px.charter_fee?.trim() || !!px.extras_text?.trim());
   const canGenerate = !!ex && hasFee && allStopResolved && !!surname && mode !== "combined" && busy === null;
 
   async function runExtract() {
@@ -275,6 +304,8 @@ export default function GeneratePanel({
       router.refresh();
     } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
   }
+
+  const seasonalRates = readSeasonalRates(ex?.seasonal_rates);
 
   return (
     <section style={card}>
@@ -344,18 +375,20 @@ export default function GeneratePanel({
           )}
 
           {/* seasonal rates — click to set the charter fee, or split by day across seasons */}
-          {ex.seasonal_rates?.length > 0 && priceMode !== "day_charter" && (
+          {seasonalRates.length > 0 && priceMode !== "day_charter" && (
             <div style={{ margin: "12px 0" }}>
               <div style={fieldLabel}>Seasonal rates found — pick the one for these dates, or split by day if it spans seasons</div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
-                {ex.seasonal_rates.map((s, i) => (
-                  <button key={i} type="button" onClick={() => setPx({ ...px, charter_fee: String(s.fee) })} style={chipBtn}>
-                    {s.label}: € {s.fee.toLocaleString("en-US")}
+                {seasonalRates.map((s, i) => (
+                  <button key={i} type="button" disabled={s.fee === null} title={s.snippet || undefined}
+                    onClick={() => { if (s.fee !== null) setPx({ ...px, charter_fee: String(s.fee) }); }}
+                    style={s.fee === null ? { ...chipBtn, opacity: 0.55, cursor: "default" } : chipBtn}>
+                    {s.label}: {feeLabel(s.fee)}
                   </button>
                 ))}
               </div>
               <SeasonProration
-                rates={ex.seasonal_rates}
+                rates={seasonalRates}
                 onApply={(total) => setPx({ ...px, charter_fee: String(total) })}
               />
             </div>

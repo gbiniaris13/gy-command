@@ -13,6 +13,7 @@
 import { aiChat } from "../ai";
 import { parseLooseJson } from "./json";
 import { fmtEur } from "./pricing";
+import { pricedSeasonalRates, type SeasonalRate } from "./seasonal";
 import {
   detectYachtBlocks, detectHeaderLikeNames, anchorBlocks, chunkBlocks, yachtKey, parseSeasonRates, parseRateYear, parseApaVat,
   pickVatForArea, detectTypeConflict, selectRateForDates, monthsLabel,
@@ -70,7 +71,7 @@ export type ExtractedYachtExtras = {
   free_onboard: string[];
 };
 
-export type SeasonalRate = { label: string; fee: number; snippet: string };
+export type { SeasonalRate };
 
 export type ExtractionFlag = {
   code:
@@ -220,7 +221,7 @@ ABSOLUTE RULES — breaking these causes a contract dispute:
 3. For every pricing field return: "value" (the number exactly as written, with currency symbols, spaces and thousands separators removed; e.g. "EUR 159,000" -> 159000), "confidence" ("high" = explicit and unambiguous, "medium" = needed light interpretation, "low" = unsure), and "snippet" (the EXACT verbatim substring of the email the value came from; "" if not found).
 
 PRICING FIELDS:
-- charter_fee: the NET charter rate for the stated period (usually weekly). If the email gives TWO OR MORE seasonal rates (e.g. June vs July/August), set charter_fee.value = null, list each in "seasonal_rates" (label + fee + snippet), and add flag MULTIPLE_SEASONAL_RATES — let the human pick.
+- charter_fee: the NET charter rate for the stated period (usually weekly). If the email gives TWO OR MORE seasonal rates (e.g. June vs July/August), set charter_fee.value = null, list each in "seasonal_rates" as {"label":"Low season","fee":39000,"snippet":"..."} ("fee" is a plain number on that exact key, never nested and never renamed), and add flag MULTIPLE_SEASONAL_RATES — let the human pick.
 - apa_pct AND apa_amount: capture whichever the supplier stated (percentage OR amount, not both unless both are written). If NEITHER appears, add flag MISSING_APA.
 - vat_pct AND vat_amount: whichever stated. If neither, add flag MISSING_VAT.
 - RANGES: if APA or VAT is quoted as a RANGE (e.g. "estimated at 35-40%", "20% to 40%", "35-40% APA", "APA varies from 20% to 40%"), DO capture it - use the HIGHER end as the percentage, set that field's confidence to "low", and put the full range text in its snippet so the broker confirms. Never leave it null just because it is a range.
@@ -310,9 +311,10 @@ export async function extractSupplier(
     if (f) f.value = toNum(f.value);
   }
   enforceGrossCharterFee(parsed.pricing);
-  for (const sr of parsed.seasonal_rates) sr.fee = toNum(sr.fee) ?? sr.fee;
+  const quotedRates = parsed.seasonal_rates.length;
+  parsed.seasonal_rates = pricedSeasonalRates(parsed.seasonal_rates);
   parsed.extras = normalizeExtras(parsed.extras);
-  ensureSeasonalFlag(parsed);
+  ensureSeasonalFlag(parsed, quotedRates);
   // Same deterministic reading as the combined path, on the whole text.
   const blocks = detectYachtBlocks(supplierRaw);
   return enrichYachtFromBlock(parsed, blocks[0] ?? { name: "", key: "", prefix: null, header: "", start: 0, end: supplierRaw.length, text: supplierRaw }, ctx);
@@ -381,7 +383,7 @@ function toNum(v: unknown): number | null {
 // forgets the flag, so the review card would show the rate chips without the
 // STOP prompt telling the human to pick the rate for the dates. This is code,
 // not AI - it always fires. (No math: it only adds a flag.)
-function ensureSeasonalFlag(x: Extraction): Extraction {
+function ensureSeasonalFlag(x: Extraction, quotedRates = 0): Extraction {
   // Drop malformed flags (missing/empty code) the model sometimes emits, so the
   // review screen never shows a blank warning chip.
   if (Array.isArray(x.flags)) {
@@ -389,7 +391,7 @@ function ensureSeasonalFlag(x: Extraction): Extraction {
   }
   const fee = x.pricing?.charter_fee?.value;
   const rates = Array.isArray(x.seasonal_rates) ? x.seasonal_rates : [];
-  if (rates.length >= 2 && (fee === null || fee === undefined)) {
+  if (Math.max(rates.length, quotedRates) >= 2 && (fee === null || fee === undefined)) {
     if (!Array.isArray(x.flags)) x.flags = [];
     if (!x.flags.some((f) => f.code === "MULTIPLE_SEASONAL_RATES")) {
       x.flags.push({
@@ -417,7 +419,7 @@ ABSOLUTE RULES — breaking these causes a contract dispute:
 3. For every pricing field return "value" (the number exactly as written, currency symbols / spaces / thousands separators removed; e.g. "EUR 159,000" -> 159000), "confidence" ("high"/"medium"/"low"), and "snippet" (the EXACT verbatim substring it came from; "" if not found).
 
 Treat EACH yacht the supplier offers as a SEPARATE object with its OWN numbers, snippets, confidence, suggested_mode and flags. Per yacht:
-- charter_fee: the NET CLIENT rate for the period (the price the client pays, AFTER any discount, BEFORE commission). If a yacht has TWO+ seasonal rates, set its charter_fee.value=null, list them in that yacht's "seasonal_rates" (label+fee+snippet), add flag MULTIPLE_SEASONAL_RATES.
+- charter_fee: the NET CLIENT rate for the period (the price the client pays, AFTER any discount, BEFORE commission). If a yacht has TWO+ seasonal rates, set its charter_fee.value=null, list them in that yacht's "seasonal_rates" as {"label":"Low season","fee":39000,"snippet":"..."} ("fee" is a plain number on that exact key, never nested and never renamed), add flag MULTIPLE_SEASONAL_RATES.
 - discount_pct: if the supplier offers a discount off the list rate as a percentage (e.g. "-18%", "18% discount", "less 30%"), capture that number. If the email shows a LIST price AND a discounted/net price, set list_price = the list/gross figure and charter_fee = the DISCOUNTED client figure. Code computes the math; you only extract. (e.g. list 6,000, -18% => list_price 6000, discount_pct 18, charter_fee 4920 if the email already states 4,920; if only the % is given, set charter_fee=null with the list_price + discount_pct so code/human resolve it.)
 - list_price: the list / gross rate BEFORE discount, when both are shown.
 - commission_internal (INTERNAL ONLY, STRING): the supplier's "price to agency", "net to us", "price to <agency>", commission amount or commission % (the broker's margin), exactly as written. This is for the broker's eyes only and MUST NEVER appear in charter_fee, list_price, extras, content, notes, or any client-facing field. The client sees only the post-discount charter fee.
@@ -456,9 +458,12 @@ function coerceYacht(y: Extraction): Extraction {
     if (f) f.value = toNum(f.value);
   }
   enforceGrossCharterFee(y.pricing);
-  for (const sr of y.seasonal_rates) sr.fee = toNum(sr.fee) ?? sr.fee;
+  // Always a number, or not saved at all. The count BEFORE the clean-up still
+  // drives the STOP flag: a rate we could not read is a reason to stop, not to pass.
+  const quotedRates = y.seasonal_rates.length;
+  y.seasonal_rates = pricedSeasonalRates(y.seasonal_rates);
   y.extras = normalizeExtras(y.extras);
-  return ensureSeasonalFlag(y);
+  return ensureSeasonalFlag(y, quotedRates);
 }
 
 // Validate the auto-detected charter type to the 4 known values; anything else

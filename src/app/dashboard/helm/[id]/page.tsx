@@ -8,6 +8,7 @@ import { isFlexibleWindow, readPipeline } from "@/lib/helm/pipeline";
 import { readFollowupSettings } from "@/lib/helm/followup/settings";
 import { clientTimezone } from "@/lib/helm/followup/calendar";
 import StageSelect from "./StageSelect";
+import CardBoundary from "./CardBoundary";
 import HelmDetailActions from "./HelmDetailActions";
 import GeneratePanel from "./GeneratePanel";
 import CombinedPanel from "./CombinedPanel";
@@ -277,17 +278,20 @@ export default async function HelmDetailPage({
         </section>
         </Quiet>
       ) : (
+        <CardBoundary title="Media" what="section">
         <HelmMedia
           requestId={r.id}
           initialPhotos={Array.isArray(r.vessel_photos) ? r.vessel_photos : []}
           initialBrochureUrl={r.brochure_url ?? null}
           cloudinaryConfigured={isCloudinaryConfigured()}
         />
+        </CardBoundary>
       )}
 
       {/* generate proposal (extract -> review numbers -> generate PDF).
           Combined mode shows one card per yacht; single mode the classic flow. */}
       <div id="flow-review" />
+      <CardBoundary title="Review and generate" what="section">
       {r.mode === "combined" ? (
         <CombinedPanel
           requestId={r.id}
@@ -318,6 +322,8 @@ export default async function HelmDetailPage({
           initialWhiteLabel={!!(r.extraction && typeof r.extraction === "object" && (r.extraction as Record<string, unknown>).white_label === true)}
         />
       )}
+
+      </CardBoundary>
 
       {/* open signal — did the client follow the shared proposal link? */}
       {r.proposal_pdf_path && <OpenSignal extraction={r.extraction} />}
@@ -404,7 +410,7 @@ export default async function HelmDetailPage({
       })()}
 
       {/* won: booking next steps (MYBA contract request + confirmation drafts) */}
-      {r.status === "won" && <HelmBooking requestId={r.id} />}
+      {r.status === "won" && <CardBoundary title="Booking" what="section"><HelmBooking requestId={r.id} /></CardBoundary>}
 
       {/* conversation log */}
       <section style={card}>

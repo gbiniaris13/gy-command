@@ -15,6 +15,7 @@
 // working exactly as before.
 
 import { useEffect, useState } from "react";
+import CardBoundary from "./CardBoundary";
 
 type StepKey = "request" | "yachts" | "review" | "edition" | "send";
 
@@ -133,7 +134,7 @@ export function Quiet({
         <span style={{ fontSize: 11, letterSpacing: 2, textTransform: "uppercase", color: "#374151", fontWeight: 700 }}>{title}</span>
         {hint && <span style={{ fontSize: 12, color: "#9CA3AF" }}>{hint}</span>}
       </button>
-      {open && <div style={{ padding: "0 16px 16px" }}>{children}</div>}
+      {open && <div style={{ padding: "0 16px 16px" }}><CardBoundary title={title} what="section">{children}</CardBoundary></div>}
     </section>
   );
 }

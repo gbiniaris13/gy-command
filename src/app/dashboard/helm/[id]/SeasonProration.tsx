@@ -11,18 +11,20 @@
 
 import { useState } from "react";
 import { suggestDailyRate, prorateSeasonsTotal } from "@/lib/helm/pricing";
+import { feeLabel, pricedSeasonalRates } from "@/lib/helm/seasonal";
 
 type Row = { label: string; weekly: number; daily: string; days: string };
 
 export default function SeasonProration({
   rates, onApply,
 }: {
-  rates: { label: string; fee: number }[];
+  /** As saved. Entries without a readable number are left out here. */
+  rates: unknown;
   onApply: (total: number) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<Row[]>(() =>
-    rates.map((r) => ({ label: r.label, weekly: r.fee, daily: String(suggestDailyRate(r.fee)), days: "" })),
+    pricedSeasonalRates(rates).map((r) => ({ label: r.label, weekly: r.fee, daily: String(suggestDailyRate(r.fee)), days: "" })),
   );
 
   const set = (i: number, k: "daily" | "days", v: string) =>
@@ -30,7 +32,9 @@ export default function SeasonProration({
 
   const totalDays = rows.reduce((s, r) => s + (Number(r.days) || 0), 0);
   const total = prorateSeasonsTotal(rows.map((r) => ({ daily: r.daily, days: r.days })));
-  const fmt = (n: number) => "€ " + n.toLocaleString("en-US");
+  const fmt = feeLabel;
+
+  if (!rows.length) return null;
 
   if (!open) {
     return (
