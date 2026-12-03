@@ -822,11 +822,13 @@ function enrichYachtFromBlock(y: Extraction, block: YachtBlock | null, ctx?: Ext
   const parsed = parseSeasonRates(text);
   if (parsed.length) {
     y.rates = parsed.map((r) => ({ season: r.season, label: r.label, months: r.months, weekly: r.weekly, snippet: r.snippet }));
-    if (!Array.isArray(y.seasonal_rates) || !y.seasonal_rates.length) {
+    // The chips must offer every rate the supplier wrote: when the model brought
+    // back fewer than two and the text holds more, the text wins.
+    if (!Array.isArray(y.seasonal_rates) || y.seasonal_rates.length < Math.min(parsed.length, 2)) {
       y.seasonal_rates = parsed.map((r) => ({ label: r.label, fee: r.weekly, snippet: r.snippet }));
     }
     if (isBlank(y.pricing.charter_fee?.value)) {
-      if (parsed.length === 1) {
+      if (parsed.length === 1 && !parsed[0].unclear) {
         y.pricing.charter_fee = { value: parsed[0].weekly, confidence: "medium", snippet: parsed[0].snippet };
         dropFlags(y, "NO_PRICE_FOUND");
         notes.push(`Weekly rate read from the supplier line "${parsed[0].snippet}".`);
@@ -905,7 +907,7 @@ function enrichYachtFromBlock(y: Extraction, block: YachtBlock | null, ctx?: Ext
   }
 
   if (notes.length) y.notes = [y.notes, ...notes].filter((x) => x && String(x).trim()).join(" ");
-  return ensureSeasonalFlag(y);
+  return ensureSeasonalFlag(y, parsed.length);
 }
 
 /** Enrich every yacht from its own block. Blocks come from the headers AND

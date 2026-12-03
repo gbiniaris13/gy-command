@@ -318,6 +318,9 @@ export type ParsedSeasonRate = {
    *  wraps over the new year when to < from. months[] then lists the months
    *  it touches, for display; the selection uses the days. */
   span?: { from: DayInYear; to: DayInYear };
+  /** More than one reading is possible (a range, two years, two windows in one
+   *  bracket). Shown to the broker, never used to pick a fee. */
+  unclear?: boolean;
   /** The label as the supplier wrote it, e.g. "High Season (July - August)". */
   label: string;
   /** Calendar months (1-12) this rate applies to; [] when the email did not say. */
@@ -338,20 +341,91 @@ function tierOf(line: string): SeasonTier | null {
   return null;
 }
 
+// A tier named without the word "season", the way a two-price line writes it:
+// "€39,000/week (Low) - €44,000/week (High)". Only used on the few words that
+// belong to ONE amount, never on a whole line.
+function shortTier(words: string): SeasonTier | null {
+  const t = tierOf(words);
+  if (t) return t;
+  const l = words.toLowerCase();
+  if (/\b(high|peak)\b/.test(l)) return "high";
+  if (/\b(mid|middle|shoulder)\b/.test(l)) return "mid";
+  if (/\blow\b|\brest\b|\bremaining\b/.test(l)) return "low";
+  return null;
+}
+
+// Days are written but are not ONE plain window ("15 May-30 June & 1-15
+// September"): half of it would be read and the rest lost, so say unclear.
+function unclearDays(words: string): boolean {
+  return /\b(?:[12]?\d|3[01])(?:st|nd|rd|th)?\b/i.test(words.replace(/\b20\d{2}\b/g, ""))
+    && (!parseDaySpan(words) || /&|\band\b|,|;|\+/i.test(words));
+}
+
+/** A line that quotes SEVERAL weekly rates, one entry per amount. Each amount
+ *  takes the words that belong to it: the brackets right after it, or the words
+ *  right before it. Reading only the first amount is how a low-season price got
+ *  pre-filled for a high-season week (SEAS THE DAY, 3 Dec 2026). */
+function splitRateLine(line: string): ParsedSeasonRate[] {
+  const all = [...line.matchAll(new RegExp(WEEKLY_AMOUNT_RE.source, "gi"))];
+  const out: ParsedSeasonRate[] = [];
+  let pos = 0;
+  for (const m of all) {
+    const start = m.index ?? 0, end = start + m[0].length;
+    const weekly = parseAmount(m[1]);
+    const after = line.slice(end).match(/^[\s*]*\(([^)]*)\)/);
+    // "Charter rate 2027: Low" -> "Low"; " - High:" -> "High".
+    const pre = (line.slice(pos, start).replace(/\*/g, "").replace(/[\s:]+$/, "").split(":").pop() ?? "").replace(/^[\s|/+,;.–—-]+|[\s|/+,;–—-]+$/g, "");
+    pos = end + (after ? after[0].length : 0);
+    if (weekly === null) continue;
+    const bracket = (after?.[1] ?? "").trim();
+    const preCounts = !!shortTier(pre) || parseMonths(pre).length > 0 || /\bperiod\b|\bseason\b/i.test(pre);
+    const words = [preCounts ? pre : "", bracket].filter(Boolean).join(" ");
+    const span = parseDaySpan(bracket) ?? parseDaySpan(words);
+    const months = parseMonths(bracket).length ? parseMonths(bracket) : parseMonths(words);
+    out.push({
+      season: shortTier(words) ?? "other",
+      label: (words || `Rate ${out.length + 1}`).slice(0, 60),
+      months, weekly, snippet: line.slice(0, 160),
+      ...(span ? { span } : {}),
+      ...(unclearDays(bracket) ? { unclear: true } : {}),
+    });
+  }
+  return out;
+}
+
 /** All weekly season rates stated in one yacht's text. Only lines that carry a
  *  per-week amount count; a bare number never becomes a rate. */
 export function parseSeasonRates(text: string): ParsedSeasonRate[] {
   const lines = norm(text).split(/\r?\n/);
   const out: ParsedSeasonRate[] = [];
   const seen = new Set<string>();
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
+  const add = (r: ParsedSeasonRate) => {
+    const sig = `${r.season !== "other" && !r.months.length ? r.season : r.label.toLowerCase()}|${r.weekly}`;
+    if (!seen.has(sig)) { seen.add(sig); out.push(r); }
+  };
+  for (let li = 0; li < lines.length; li++) {
+    let line = lines[li].trim();
     if (!line) continue;
+
+    // ---- several weekly rates on one line: every one of them counts.
+    const weeklyHits = [...line.matchAll(new RegExp(WEEKLY_AMOUNT_RE.source, "gi"))];
+    if (new Set(weeklyHits.map((h) => parseAmount(h[1]))).size > 1) {
+      // The email wrapped inside the last brackets: "€65,000/week (rest" + "months) + 40% APA".
+      const next = (lines[li + 1] ?? "").trim();
+      const tail = line.slice(line.lastIndexOf("("));
+      if (line.includes("(") && !tail.includes(")") && /^[^()]{1,60}\)/.test(next)) line = `${line} ${next.slice(0, next.indexOf(")") + 1)}`;
+      else if (/(?:week|wk|w)\s*$/i.test(line) && /^\([^)]{1,60}\)/.test(next)) line = `${line} ${next.slice(0, next.indexOf(")") + 1)}`;
+      for (const r of splitRateLine(line)) add(r);
+      continue;
+    }
+
     const tier = tierOf(line);
     let m = line.match(WEEKLY_AMOUNT_RE);
     // "Low Season: EURO 21000 (rest months)" - no "/week", but a season label
     // AND a currency marker make it a rate all the same.
-    if (!m && tier) m = line.match(/(?:€|eur|euro)\s*(\d{1,3}(?:[.,]\d{3})+(?:[.,]00)?|\d{4,6})\b|(\d{1,3}(?:[.,]\d{3})+(?:[.,]00)?|\d{4,6})\s*(?:€|eur|euro)\b/i);
+    const FLAT_RE = /(?:€|eur|euro)\s*(\d{1,3}(?:[.,]\d{3})+(?:[.,]00)?|\d{4,6})\b|(\d{1,3}(?:[.,]\d{3})+(?:[.,]00)?|\d{4,6})\s*(?:€|eur|euro)\b/i;
+    const flat = !m;
+    if (!m && tier) m = line.match(FLAT_RE);
     if (!m) continue;
     const weekly = parseAmount(m[1] ?? m[2]);
     if (weekly === null) continue;
@@ -363,15 +437,32 @@ export function parseSeasonRates(text: string): ParsedSeasonRate[] {
     if (!months.length) months = parseMonths(before);
     const labelSrc = before.replace(/[:\s]+$/, "").trim();
     const label = (labelSrc || (tier ? `${tier[0].toUpperCase()}${tier.slice(1)} season` : "Weekly rate")).slice(0, 60);
+
+    // ---- a second figure of the same size on the line: a range ("38,000 -
+    // 44,000/week") or two years ("EURO 10000 ... / EURO 11000 (2027)"). Both are
+    // shown, neither is chosen: that is George's call.
+    const others: number[] = [];
+    if (flat) {
+      for (const h of line.matchAll(new RegExp(FLAT_RE.source, "gi"))) {
+        const n = parseAmount(h[1] ?? h[2]);
+        if (n !== null && n !== weekly && n >= weekly / 2 && !others.includes(n)) others.push(n);
+      }
+    } else {
+      const r = before.match(/(\d{1,3}(?:[.,]\d{3})+(?:[.,]00)?|\d{4,6})\s*(?:€|eur|euro)?\s*(?:-|–|—|\bto\b)\s*$/i);
+      const n = r && !/^20\d{2}$/.test(r[1]) ? parseAmount(r[1]) : null;
+      if (n !== null && n !== weekly && n >= weekly / 2) others.push(n);
+    }
     const sig = `${tier ?? label.toLowerCase()}|${weekly}`;
     if (seen.has(sig)) continue;
     seen.add(sig);
-    out.push({ season: tier ?? "other", label, months, weekly, snippet: line.slice(0, 160), ...(span ? { span } : {}) });
+    const base = { season: tier ?? ("other" as SeasonTier), label, months, snippet: line.slice(0, 160), ...(span ? { span } : {}) };
+    out.push({ ...base, weekly, ...(others.length ? { unclear: true } : {}) });
+    for (const n of others) out.push({ ...base, weekly: n, unclear: true });
   }
   // "rest months" / a tier with no months gets the complement of the others,
   // but ONLY when the others actually named their months (never assume).
   const named = out.filter((r) => r.months.length);
-  const unnamed = out.filter((r) => !r.months.length);
+  const unnamed = out.filter((r) => !r.months.length && !r.unclear);
   if (named.length && unnamed.length === 1) {
     const used = new Set(named.flatMap((r) => r.months));
     const rest: number[] = [];
@@ -533,7 +624,15 @@ export function selectRateForDates(rates: ParsedSeasonRate[], fromISO?: string |
   if (!from || !to) return { kind: "none", reason: "charter dates not set" };
   const nights = Math.round((to.getTime() - from.getTime()) / 86400000);
   if (nights <= 0 || nights > 60) return { kind: "none", reason: "charter dates do not form a stay" };
-  const priced = rates.filter((r) => (r.months.length || r.span) && r.weekly > 0);
+  // A rate that can be read more than one way, or one with no months at all that
+  // is not plainly the low / remaining season, could be the price of any night:
+  // the choice is the broker's. An unclear rate WITH months only bars its own.
+  const offPeak = (r: ParsedSeasonRate) => r.season === "low" || /\b(?:low|rest|remaining|other\s+months?|off[\s-]?season)\b/i.test(`${r.label} ${r.snippet}`);
+  const priced = rates.filter((r) => (r.months.length || r.span) && r.weekly > 0 && !r.unclear);
+  const barred = rates.filter((r) => r.unclear && r.months.length);
+  if (rates.some((r) => !r.months.length && !r.span && (r.unclear || priced.length > 0) && !offPeak(r))) {
+    return { kind: "none", reason: "a rate in the text has no months of its own" };
+  }
   const inSpan = (r: ParsedSeasonRate, month: number, day: number): boolean => {
     if (!r.span) return r.months.includes(month);
     const v = month * 100 + day, a = r.span.from.m * 100 + r.span.from.d, b = r.span.to.m * 100 + r.span.to.d;
@@ -547,7 +646,13 @@ export function selectRateForDates(rates: ParsedSeasonRate[], fromISO?: string |
   for (let i = 0; i < nights; i++) {
     const d = new Date(from.getTime() + i * 86400000);
     const month = d.getUTCMonth() + 1, day = d.getUTCDate();
+    if (barred.some((x) => x.months.includes(month))) return { kind: "none", reason: "the season text can be read more than one way" };
     const r = explicit.find((x) => x.span && inSpan(x, month, day)) ?? explicit.find((x) => !x.span && inSpan(x, month, day)) ?? restTier;
+    // Two different prices for the same night (two rate years in one email):
+    // never pick one of them silently.
+    if (r && r !== restTier && explicit.some((x) => !!x.span === !!r.span && x.weekly !== r.weekly && inSpan(x, month, day))) {
+      return { kind: "none", reason: `two different rates cover ${d.toISOString().slice(0, 10)}` };
+    }
     if (!r) return { kind: "none", reason: `no rate covers ${d.toISOString().slice(0, 10)}` };
     perRate.set(r, (perRate.get(r) ?? 0) + 1);
   }
