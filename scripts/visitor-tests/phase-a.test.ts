@@ -70,7 +70,7 @@ test("Azul flag only for Azul", () => {
 });
 
 test("Logbook mark: nothing today, one per change when a day is written", () => {
-  assert.deepEqual(MEASUREMENT_CHANGES, []);
+  assert.deepEqual(MEASUREMENT_CHANGES.map((c) => c.day), ["2026-12-03"]);
   assert.deepEqual(measurementMarks(["2026-12-02"]), []);
   const ch = [{ day: "2027-01-12", what: ["people" as const], label: "banner" }];
   assert.deepEqual(measurementMarks(["2027-01-11"], ch), []);

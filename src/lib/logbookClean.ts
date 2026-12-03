@@ -50,7 +50,10 @@ export const KNOWN_GAPS: { from: string; to: string; what: "ai"; label: string }
 // the change live, with that day's date; from then on the day, its month and
 // every chart say that before and after are not counted the same way.
 // `what` = the columns it touches.
-export const MEASUREMENT_CHANGES: { day: string; what: ("people" | "time")[]; label: string }[] = [];
+export const MEASUREMENT_CHANGES: { day: string; what: ("people" | "time")[]; label: string }[] = [
+  // Live 2026-12-03 18:17 Athens, site d8264016.
+  { day: "2026-12-03", what: ["people", "time"], label: "νέο banner συγκατάθεσης και νέα καταγραφή χρόνου στο site" },
+];
 
 // ════════════════════════════════════════════════════════════════════
 // COPY OF THE WEBSITE'S RULES (george-yachts lib/dailyReport.js, 091a363d)
