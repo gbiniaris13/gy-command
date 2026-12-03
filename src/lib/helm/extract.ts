@@ -14,6 +14,7 @@ import { aiChat } from "../ai";
 import { parseLooseJson } from "./json";
 import { fmtEur } from "./pricing";
 import { pricedSeasonalRates, type SeasonalRate } from "./seasonal";
+import { cabinPairs } from "./edition-facts";
 import {
   detectYachtBlocks, detectHeaderLikeNames, anchorBlocks, chunkBlocks, yachtKey, parseSeasonRates, parseRateYear, parseApaVat,
   pickVatForArea, detectTypeConflict, selectRateForDates, monthsLabel,
@@ -151,6 +152,8 @@ export type PeriodOption = {
 };
 
 export type Extraction = {
+  /** When this card was first read from the supplier text (ISO). */
+  extracted_at?: string;
   vessel_name: Field<string>;
   vessel_type: Field<string>;
   spec_line: Field<string>;
@@ -297,6 +300,7 @@ export async function extractSupplier(
   if (!parsed.content || typeof parsed.content !== "object") {
     parsed.content = { highlights: [], accommodation: [], water_toys: [], tech_specs: [], crew_line: "", distinctions: [], testimonials: [] };
   }
+  parsed.content.accommodation = cabinPairs(parsed.content.accommodation);
 
   // The model sometimes returns numerics as strings ("40", "EUR 159,000").
   // Coerce the numeric pricing fields to real numbers so the review UI and
@@ -449,6 +453,8 @@ function coerceYacht(y: Extraction): Extraction {
   if (!y.content || typeof y.content !== "object") {
     y.content = { highlights: [], accommodation: [], water_toys: [], tech_specs: [], crew_line: "" };
   }
+  y.content.accommodation = cabinPairs(y.content.accommodation);
+  y.extracted_at = new Date().toISOString();
   const numericFields: (keyof ExtractedPricing)[] = [
     "charter_fee", "apa_pct", "apa_amount", "vat_pct", "vat_amount", "divide_by", "all_inclusive_total",
     "discount_pct", "list_price",

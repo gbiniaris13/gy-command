@@ -4,6 +4,7 @@
 // draft the email. Server-side STOP guard (defense in depth): refuses to
 // generate if no charter fee and no "plus extras" was confirmed.
 
+import { cabinPairs, cabinText, DATE_NOTE, datesDiffer, onlyHomePort } from "@/lib/helm/edition-facts";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
@@ -68,6 +69,7 @@ type RequestRow = {
   area?: string | null;
   party_size?: string | null;
   dates_from?: string | null;
+  dates_to?: string | null;
   no_myba?: boolean | null;
   show_ghost_credit?: boolean | null;
   mode?: string | null;
@@ -672,10 +674,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
           content.highlights?.length ? `Highlights: ${content.highlights.join("; ")}` : "",
           content.water_toys?.length ? `Water toys: ${content.water_toys.join("; ")}` : "",
           content.tech_specs?.length ? `Specs: ${content.tech_specs.map((s) => `${s[0]} ${s[1]}`).join("; ")}` : "",
-          content.accommodation?.length ? `Accommodation: ${content.accommodation.map((a) => `${a[0]} (${a[1]})`).join("; ")}` : "",
+          content.accommodation?.length ? `Accommodation: ${cabinText(content.accommodation)}` : "",
         ].filter(Boolean).join("\n") || (v.name ? `${v.name}${v.type ? ` ${v.type}` : ""}` : "the yacht");
 
         const dossier = whiteLabel ? undefined : dossiers[dossierKey(v.name)];
+        // A card that only says "Based in Athens" takes the folder's real highlights.
+        const highlights = onlyHomePort(content.highlights) && dossier?.highlights?.length
+          ? dossier.highlights : (Array.isArray(content.highlights) ? content.highlights : []);
         // The folder's own words stand in for the AI when the folder is
         // complete; the AI is only asked for what the folder lacks.
         const folderComplete = !!(dossier?.description && dossier?.inside_info);
@@ -724,20 +729,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
         const galleryImgs = (
           await Promise.all(gallerySrcs.map((u) => toDataUri(optimizedUrl(u), budget)))
         ).filter((g): g is string => !!g);
-        // Date-deviation note (Helm v2): when this yacht's window starts 2+
-        // days off the requested embarkation, say so plainly instead of
-        // leaving the client to wonder whether we misread the brief.
-        let dateNote: string | undefined;
-        if (r.dates_from && v.date_from) {
-          const want = new Date(String(r.dates_from).slice(0, 10) + "T00:00:00Z");
-          const got = new Date(String(v.date_from).slice(0, 10) + "T00:00:00Z");
-          if (!Number.isNaN(want.getTime()) && !Number.isNaN(got.getTime())) {
-            const diffDays = Math.abs(got.getTime() - want.getTime()) / 86400000;
-            if (diffDays >= 2) {
-              dateNote = "The closest window this yacht offers to your requested dates.";
-            }
-          }
-        }
+        // Date note: only when the card's dates really differ from the ones the
+        // client asked for (George, 3 December 2026). Unreadable dates say nothing.
+        const dateNote = datesDiffer({ from: v.date_from, to: v.date_to }, { from: r.dates_from, to: r.dates_to })
+          ? DATE_NOTE : undefined;
         const links: Record<string, string> = {};
         // Operator-vetted: include the brochure link as provided (George confirms white-label).
         if (media.brochure_url) links.brochure = media.brochure_url;
@@ -766,12 +761,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
           // layout and highlights; the live page shows them, the PDF stays lean.
           ...(() => {
             const se = {
-              ...(Array.isArray(content.highlights) && content.highlights.length
-                ? { highlights: content.highlights.slice(0, 8).map(String) } : {}),
+              ...(highlights.length ? { highlights: highlights.slice(0, 8).map(String) } : {}),
               ...(Array.isArray(content.water_toys) && content.water_toys.length
                 ? { water_toys: content.water_toys.slice(0, 14).map(String) } : {}),
               ...(Array.isArray(content.accommodation) && content.accommodation.length
-                ? { accommodation: (content.accommodation as [string, string][]).slice(0, 8) } : {}),
+                ? { accommodation: cabinPairs(content.accommodation).slice(0, 8) } : {}),
               ...(Array.isArray(content.distinctions) && content.distinctions.length
                 ? { distinctions: content.distinctions.slice(0, 5).map(String) } : {}),
               ...(Array.isArray(content.testimonials) && content.testimonials.length
@@ -1037,7 +1031,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       content.highlights?.length ? `Highlights: ${content.highlights.join("; ")}` : "",
       content.water_toys?.length ? `Water toys: ${content.water_toys.join("; ")}` : "",
       content.tech_specs?.length ? `Specs: ${content.tech_specs.map((s: [string, string]) => `${s[0]} ${s[1]}`).join("; ")}` : "",
-      content.accommodation?.length ? `Accommodation: ${content.accommodation.map((a: [string, string]) => `${a[0]} (${a[1]})`).join("; ")}` : "",
+      content.accommodation?.length ? `Accommodation: ${cabinText(content.accommodation)}` : "",
     ].filter(Boolean).join("\n") || (v.name ? `${v.name}${v.type ? ` ${v.type}` : ""}` : "the yacht");
 
     const narr = await composeSingleNarrative({
@@ -1081,7 +1075,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       experience_title: narr.experience_title,
       experience_paras: narr.experience_paras,
       highlights: Array.isArray(content.highlights) ? content.highlights : [],
-      accommodation: Array.isArray(content.accommodation) ? content.accommodation : [],
+      accommodation: cabinPairs(content.accommodation),
       crew_line: content.crew_line || undefined,
       water_toys: Array.isArray(content.water_toys) ? content.water_toys : [],
       tech_specs: Array.isArray(content.tech_specs) ? content.tech_specs : [],

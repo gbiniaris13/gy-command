@@ -19,6 +19,8 @@
 
 import { createServiceClient } from "@/lib/supabase-server";
 import { yachtKey } from "@/lib/helm/supplier-parse";
+import { plainYachtName } from "@/lib/helm/yacht-name";
+import { cabinPairs, onlyHomePort } from "@/lib/helm/edition-facts";
 
 export const DOSSIER_PREFIX = "helm_dossier:";
 
@@ -47,16 +49,6 @@ export type YachtDossier = {
   updated_by?: string;
 };
 
-/** Type prefixes a supplier or the site may put before the name. "S/CAT" and
- *  friends are listed explicitly: the extractor's own regex stops at "S/C"
- *  and then fails the word boundary, so "S/CAT EFFIE STAR" kept its prefix. */
-const TYPE_PREFIX = /^(m\/?cat|s\/?cat|p\/?cat|m\/?y|s\/?y|m\/?s|m\/?c|s\/?c|p\/?c|motor\s+yacht|sailing\s+yacht|motor\s+catamaran|sailing\s+catamaran|power\s+catamaran|catamaran|cruise\s+ship)\b[\s.:-]*/i;
-
-/** The display name without the type prefix ("S/CAT ALMA" → "ALMA"). */
-export function plainYachtName(name: string): string {
-  return String(name || "").trim().replace(TYPE_PREFIX, "").trim();
-}
-
 /** One key for "S/CAT EFFIE STAR", "M/Y Effie Star" and "EFFIE STAR". */
 export function dossierKey(name?: string | null): string {
   return yachtKey(plainYachtName(String(name ?? "")));
@@ -65,15 +57,13 @@ export function dossierKey(name?: string | null): string {
 const str = (x: unknown, max = 2000) => (typeof x === "string" ? x.trim().slice(0, max) : "");
 const list = (x: unknown, max = 24) =>
   Array.isArray(x) ? x.map((s) => str(s, 240)).filter(Boolean).slice(0, max) : [];
+// Plain strings count too: the model writes cabins as "Master suite", and
+// dropping those left the folder without its cabins.
 const pairs = (x: unknown, max = 12): [string, string][] =>
-  Array.isArray(x)
-    ? x
-        .map((p): [string, string] | null =>
-          Array.isArray(p) && p.length >= 1 ? [str(p[0], 120), str(p[1] ?? "", 240)] : null,
-        )
-        .filter((p): p is [string, string] => !!p && !!p[0])
-        .slice(0, max)
-    : [];
+  cabinPairs(x)
+    .map(([a, b]): [string, string] => [str(a, 120), str(b, 240)])
+    .filter(([a]) => !!a)
+    .slice(0, max);
 const urls = (x: unknown, max = 24) =>
   Array.isArray(x) ? x.map((u) => str(u, 1000)).filter((u) => /^https?:\/\//.test(u)).slice(0, max) : [];
 
@@ -349,7 +339,9 @@ export async function applyDossiers<T extends { yachts?: unknown[] }>(extraction
     if (d.spec_line) y.spec_line = { value: d.spec_line, confidence: "high", snippet: FROM };
     const c = (y.content && typeof y.content === "object" ? y.content : {}) as Record<string, unknown>;
     if (d.crew_line) c.crew_line = d.crew_line;
-    if (d.highlights?.length) c.highlights = d.highlights;
+    // A folder that only says "Based in Athens" must not hide what the supplier wrote.
+    const hasOwn = Array.isArray(c.highlights) && c.highlights.length > 0;
+    if (d.highlights?.length && !(hasOwn && onlyHomePort(d.highlights))) c.highlights = d.highlights;
     if (d.water_toys?.length) c.water_toys = d.water_toys;
     if (d.accommodation?.length) c.accommodation = d.accommodation;
     if (d.distinctions?.length) c.distinctions = d.distinctions;

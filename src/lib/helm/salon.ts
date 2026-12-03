@@ -14,6 +14,7 @@ import { createServiceClient } from "@/lib/supabase-server";
 import { getRequestWithProposal } from "@/lib/helm-admin";
 import { optimizedUrl } from "@/lib/helm/cloudinary";
 import { dossiersForNames, dossierKey } from "@/lib/helm/dossier";
+import { confirmationDayFor, datesDiffer, onlyHomePort, voyageDates } from "@/lib/helm/edition-facts";
 import { fleetPhotosForNames } from "@/lib/helm/fleet-photo";
 import type { CombinedProposal, CombinedYacht } from "@/lib/helm/proposal-template";
 
@@ -25,9 +26,15 @@ export type SalonModel = {
   /** keyed by normalized yacht name */
   media: Record<string, SalonYachtMedia>;
   videoUrl: string | null;
-  // When George sent this edition (extraction.pipeline.sent_at). The yacht
-  // spreads say "availability confirmed with the owner on <date>" from it.
+  // When George first sent this request's edition (extraction.pipeline.sent_at).
+  // Masthead only: it says nothing about when a yacht was confirmed.
   sentAt: string | null;
+  /** What each yacht's page may say, keyed by normalized name: the day HER
+   *  offer reached us (null = say nothing), whether her dates differ from the
+   *  client's, and the Fleet Book's highlights when the edition has none. */
+  facts: Record<string, { confirmedOn: string | null; highlights: string[] | null }>;
+  /** The dates the client asked for. */
+  requestDates: { from: string | null; to: string | null };
   createdAt: string | null;
   // "No. 41": this edition's place in the run of editions George has
   // composed, counted from the requests that carry a proposal.
@@ -246,6 +253,32 @@ export async function salonData(requestId: string): Promise<SalonModel | null> {
     /* the edition stands without the folder's photographs */
   }
 
+  const facts: SalonModel["facts"] = {};
+  const cardNames = draftYachts.map((y) => y?.vessel?.name);
+  for (const y of proposal.yachts) {
+    facts[norm(y.name)] = {
+      confirmedOn: confirmationDayFor(
+        String(y.name || ""),
+        r.extraction as Parameters<typeof confirmationDayFor>[1],
+        cardNames,
+        typeof r.supplier_raw === "string" ? r.supplier_raw : "",
+      ),
+      highlights: null,
+    };
+  }
+  try {
+    const thin = proposal.yachts.filter((y) => onlyHomePort(y.salon_extras?.highlights));
+    if (thin.length) {
+      const folders = await dossiersForNames(thin.map((y) => String(y.name || "")));
+      for (const y of thin) {
+        const h = folders[dossierKey(y.name)]?.highlights;
+        if (h?.length && !onlyHomePort(h)) facts[norm(y.name)].highlights = h;
+      }
+    }
+  } catch {
+    /* the edition keeps its own line */
+  }
+
   // George's kill switch (2026-07-16): "no video this time" without losing
   // the saved link - the panel checkbox sets salon_video_off and the client
   // simply sees no video block.
@@ -262,6 +295,8 @@ export async function salonData(requestId: string): Promise<SalonModel | null> {
       const p = (r.extraction as { pipeline?: { sent_at?: unknown } } | null)?.pipeline;
       return typeof p?.sent_at === "string" ? p.sent_at : null;
     })(),
+    facts,
+    requestDates: { from: r.dates_from ?? null, to: r.dates_to ?? null },
     createdAt: typeof r.created_at === "string" ? r.created_at : null,
     issueNo: await issueNumberFor(typeof r.created_at === "string" ? r.created_at : null),
     editionNo: (() => { const n = Number((r.extraction as { edition_no?: unknown } | null)?.edition_no); return Number.isFinite(n) && n > 1 ? n : null; })(),
@@ -274,4 +309,12 @@ export async function salonData(requestId: string): Promise<SalonModel | null> {
 /** Media for one proposal yacht (matched by name), with graceful emptiness. */
 export function mediaFor(model: SalonModel, y: CombinedYacht): SalonYachtMedia {
   return model.media[norm(y.name)] || { gallery: [] };
+}
+
+/** What this yacht's page may say (matched by name). */
+export function factsFor(model: SalonModel, y: CombinedYacht): SalonModel["facts"][string] & { datesDiffer: boolean } {
+  return {
+    ...(model.facts[norm(y.name)] || { confirmedOn: null, highlights: null }),
+    datesDiffer: datesDiffer(voyageDates(y.voyage_line), model.requestDates),
+  };
 }

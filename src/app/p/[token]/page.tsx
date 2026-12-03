@@ -18,7 +18,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Cinzel, Cormorant_Garamond, Montserrat } from "next/font/google";
 import { resolveEditionRef } from "@/lib/helm/edition-link";
-import { salonData, mediaFor } from "@/lib/helm/salon";
+import { salonData, mediaFor, factsFor } from "@/lib/helm/salon";
 import { computePricing, fmtEur } from "@/lib/helm/pricing";
 import { chartForWeek } from "@/lib/helm/greek-ports";
 import SalonClient, { type SalonView, type SalonYachtView } from "./SalonClient";
@@ -128,6 +128,7 @@ export default async function SalonPage({
   const yachts: SalonYachtView[] = (d.yachts ?? []).map((y) => {
     const pr = computePricing(y.pricing);
     const m = mediaFor(model, y);
+    const facts = factsFor(model, y);
     // 2026-10-02 (George's review of the McCrary edition): the investment
     // box listed APA, VAT and relocation but never the charter fee itself,
     // so the client saw the parts and not the price. The fee leads the rows
@@ -140,7 +141,8 @@ export default async function SalonPage({
       tier: y.tier_label ?? null,
       spec: y.spec_line ?? null,
       voyage: y.voyage_line ?? null,
-      dateNote: y.date_note ?? null,
+      // Editions made before 3 December 2026 carry the note even when the dates match.
+      dateNote: facts.datesDiffer ? y.date_note ?? null : null,
       main: m.main ?? null,
       gallery: m.gallery,
       brochure: m.brochure ?? y.links?.brochure ?? null,
@@ -172,7 +174,7 @@ export default async function SalonPage({
       freeOnboard: y.free_onboard ?? [],
       // Defensive: extraction content is loosely shaped (tuples, strings or
       // objects have all been seen live) — normalize, never crash the page.
-      highlights: (y.salon_extras?.highlights ?? []).map((x) => String(x ?? "")).filter(Boolean),
+      highlights: (facts.highlights ?? y.salon_extras?.highlights ?? []).map((x) => String(x ?? "")).filter(Boolean),
       waterToys: (y.salon_extras?.water_toys ?? []).map((x) => String(x ?? "")).filter(Boolean),
       distinctions: (y.salon_extras?.distinctions ?? []).map((x) => String(x ?? "")).filter(Boolean),
       testimonials: (y.salon_extras?.testimonials ?? []).map((x) => String(x ?? "")).filter(Boolean),
@@ -193,8 +195,9 @@ export default async function SalonPage({
           if (!lb || la === lb || la.includes(lb) || lb.includes(la)) return [a.trim().length >= b.trim().length ? a : b, ""];
           return [a, b];
         }),
-      availabilityLine: model.sentAt
-        ? `Availability confirmed with the owner on ${fmtLongDate(model.sentAt)}. I re-confirm the day you choose.`
+      // The day HER offer reached us. No reliable day, no sentence.
+      availabilityLine: facts.confirmedOn
+        ? `Availability confirmed with the owner on ${fmtLongDate(facts.confirmedOn)}. I re-confirm the day you choose.`
         : null,
     };
   });

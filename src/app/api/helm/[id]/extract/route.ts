@@ -8,6 +8,7 @@ import { createServerClient } from "@supabase/ssr";
 import { getRequest, saveExtraction } from "@/lib/helm-admin";
 import { applyDossiers } from "@/lib/helm/dossier";
 import { extractSupplier, extractSupplierYachts } from "@/lib/helm/extract";
+import { yachtKey } from "@/lib/helm/supplier-parse";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -88,6 +89,14 @@ export async function POST(_req: Request, ctx: { params: Promise<{ id: string }>
       // the CURRENT edition, after the last EDITION separator. Until 19/10/2026
       // this re-read every edition and brought the old yachts back as duplicates.
       const fresh = await applyDossiers(await extractSupplierYachts(currentEditionText(r.supplier_raw), r.brief || undefined, xctx));
+      // Reading the same text again is not a new offer: a yacht already on the
+      // request keeps the day her card was first extracted.
+      const before = (rr.extraction as { yachts?: { vessel_name?: { value?: unknown }; extracted_at?: string }[] } | null)?.yachts;
+      for (const y of fresh.yachts) {
+        const k = yachtKey(String(y.vessel_name?.value ?? ""));
+        const old = k && Array.isArray(before) ? before.find((b) => yachtKey(String(b?.vessel_name?.value ?? "")) === k) : undefined;
+        if (old?.extracted_at) y.extracted_at = old.extracted_at;
+      }
       const extraction = keepRequestHistory(fresh);
       await saveExtraction(id, extraction);
       return NextResponse.json({ ok: true, extraction });

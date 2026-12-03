@@ -7,6 +7,7 @@
 // surname is present. The route computes each yacht in code, sorts the
 // shortlist cheapest -> priciest by all-in, and assembles ONE combined PDF.
 
+import { cabinPairs } from "@/lib/helm/edition-facts";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createBrowserClient } from "@supabase/ssr";
@@ -1804,12 +1805,7 @@ function SalonExtrasPeek({ content }: { content?: Record<string, unknown> }) {
   const [open, setOpen] = useState(false);
   const arr = (k: string): string[] =>
     Array.isArray(content?.[k]) ? (content![k] as unknown[]).map((x) => String(x ?? "").trim()).filter(Boolean) : [];
-  const acc: [string, string][] = Array.isArray(content?.accommodation)
-    ? (content!.accommodation as unknown[])
-        .filter((a): a is unknown[] => Array.isArray(a) && a.length >= 2)
-        .map((a) => [String(a[0] ?? "").trim(), String(a[1] ?? "").trim()] as [string, string])
-        .filter(([c, d]) => c || d)
-    : [];
+  const acc = cabinPairs(content?.accommodation);
   const groups: [string, string[]][] = ([
     ["Distinctions", arr("distinctions")],
     ["Guest testimonials", arr("testimonials")],
