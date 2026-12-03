@@ -8,10 +8,8 @@
 //   2. Upload it to a public Supabase Storage bucket (free 1 GB tier)
 //   3. Return the storage public URL — Meta accepts that fine
 //
-// The bucket auto-cleans entries older than 2 days because stories
+// The bucket auto-cleans entries older than 7 days because stories
 // only need to exist for 24h; nothing here grows unboundedly.
-// 2026-12-03 (George): 7 days became 2. Meta reads the picture once, at
-// publishing time, and the bucket held 111 MB of the free 1 GB.
 
 import { createServiceClient } from "@/lib/supabase-server";
 
@@ -126,14 +124,14 @@ export async function composeAndUploadStoryImage(args: {
 }
 
 /**
- * Best-effort cleanup — delete any composite older than 2 days.
+ * Best-effort cleanup — delete any composite older than 7 days.
  * Called opportunistically by the IG stories cron so the bucket
  * never grows past a few MB. Failures are silent.
  */
 export async function pruneOldStoryComposites(): Promise<void> {
   try {
     const sb = createServiceClient();
-    const cutoff = new Date(Date.now() - 2 * 86_400_000)
+    const cutoff = new Date(Date.now() - 7 * 86_400_000)
       .toISOString()
       .slice(0, 10);
     // List recent date folders and delete files in any folder dated
