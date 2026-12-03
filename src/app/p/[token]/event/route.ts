@@ -10,6 +10,7 @@
 //   • "yacht" (This one interests us): ALWAYS pings + logs a helm_message
 //     note, because that is a buying signal George acts on immediately.
 
+import { isHouseEmail } from "@/lib/house-user";
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
@@ -40,7 +41,7 @@ async function isAdminViewer(): Promise<boolean> {
       { cookies: { getAll: () => jar.getAll(), setAll: () => {} } },
     );
     const { data: { user } } = await supabase.auth.getUser();
-    return !!user?.email;
+    return isHouseEmail(user?.email);
   } catch {
     return false;
   }

@@ -6,6 +6,7 @@
 // CABIN_ADMIN_SECRET header. PDFs over 10MB are rejected
 // up-front to avoid wasting an Anthropic call.
 
+import { isHouseEmail } from "@/lib/house-user";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
@@ -21,7 +22,7 @@ async function adminEmail(): Promise<string | null> {
     cookies: { getAll: () => jar.getAll(), setAll: () => {} },
   });
   const { data: { user } } = await supabase.auth.getUser();
-  return user?.email ?? null;
+  return isHouseEmail(user?.email) ? user!.email! : null;
 }
 
 // 2026-05-20 — Added "contract" kind for MYBA charter agreement

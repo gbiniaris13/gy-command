@@ -11,6 +11,7 @@
 // Turning white label on or off flags the Lighthouse snapshot stale, because
 // that switch decides whether a family is greeted at all.
 
+import { isHouseEmail } from "@/lib/house-user";
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/require-user";
 import { getRequest, getRequestLight } from "@/lib/helm-admin";
@@ -59,7 +60,7 @@ async function actorEmail(request: Request): Promise<string> {
       { cookies: { getAll: () => jar.getAll(), setAll: () => {} } },
     );
     const { data } = await supabase.auth.getUser();
-    if (data.user?.email) return data.user.email;
+    if (isHouseEmail(data.user?.email)) return data.user!.email!;
   } catch {}
   void request;
   return "george@georgeyachts.com";

@@ -1,5 +1,6 @@
 // POST /api/cabins — create a new Cabin from the admin form.
 
+import { isHouseEmail } from "@/lib/house-user";
 import { NextResponse } from "next/server";
 import { createCabin } from "@/lib/cabin-admin";
 import { cookies } from "next/headers";
@@ -18,7 +19,7 @@ async function adminEmail(): Promise<string | null> {
     },
   });
   const { data: { user } } = await supabase.auth.getUser();
-  return user?.email ?? null;
+  return isHouseEmail(user?.email) ? user!.email! : null;
 }
 
 export async function POST(req: Request) {

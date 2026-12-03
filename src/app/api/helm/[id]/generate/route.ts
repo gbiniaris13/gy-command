@@ -4,6 +4,7 @@
 // draft the email. Server-side STOP guard (defense in depth): refuses to
 // generate if no charter fee and no "plus extras" was confirmed.
 
+import { isHouseEmail } from "@/lib/house-user";
 import { cabinPairs, cabinText, DATE_NOTE, datesDiffer, onlyHomePort } from "@/lib/helm/edition-facts";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
@@ -56,7 +57,7 @@ async function adminEmail(): Promise<string | null> {
     cookies: { getAll: () => jar.getAll(), setAll: () => {} },
   });
   const { data: { user } } = await supabase.auth.getUser();
-  return user?.email ?? null;
+  return isHouseEmail(user?.email) ? user!.email! : null;
 }
 
 type RequestRow = {

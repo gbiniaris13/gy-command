@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
+import { isHouseEmail } from "@/lib/house-user";
 
 // The dashboard session check, lifted from /api/helm so every route
 // that acts for George can use one line. middleware.ts guards only
@@ -31,7 +32,7 @@ export async function requireUser(request?: Request) {
       cookies: { getAll: () => jar.getAll(), setAll: () => {} },
     });
     const { data: { user } } = await supabase.auth.getUser();
-    if (user?.email) return null;
+    if (isHouseEmail(user?.email)) return null;
   } catch {}
   return NextResponse.json({ error: "unauthorized" }, { status: 401 });
 }

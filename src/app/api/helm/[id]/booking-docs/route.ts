@@ -10,6 +10,7 @@
 // before it tries (the 5.4 MB contract of 29/8 never arrived and looked
 // "empty"); PDFs above that are compressed on the client first.
 
+import { isHouseEmail } from "@/lib/house-user";
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/require-user";
 import { getRequestLight } from "@/lib/helm-admin";
@@ -49,7 +50,7 @@ async function sessionEmail(): Promise<string | null> {
       { cookies: { getAll: () => jar.getAll(), setAll: () => {} } },
     );
     const { data } = await supabase.auth.getUser();
-    return data.user?.email ?? null;
+    return isHouseEmail(data.user?.email) ? data.user!.email! : null;
   } catch {
     return null;
   }

@@ -2,6 +2,7 @@
 // Supabase Storage (private bucket), admin-gated. Used by the detail page
 // link so the confidential PDF is never exposed via a public URL.
 
+import { isHouseEmail } from "@/lib/house-user";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import { getRequest } from "@/lib/helm-admin";
@@ -17,7 +18,7 @@ async function adminEmail(): Promise<string | null> {
     cookies: { getAll: () => jar.getAll(), setAll: () => {} },
   });
   const { data: { user } } = await supabase.auth.getUser();
-  return user?.email ?? null;
+  return isHouseEmail(user?.email) ? user!.email! : null;
 }
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {

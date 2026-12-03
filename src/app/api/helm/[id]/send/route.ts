@@ -3,6 +3,7 @@
 // never auto-sends. Threads the message, logs an outbound helm_message,
 // advances the request to Sent, and sets follow_up_at = now + 4 days.
 
+import { isHouseEmail } from "@/lib/house-user";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
@@ -25,7 +26,7 @@ async function adminEmail(): Promise<string | null> {
     cookies: { getAll: () => jar.getAll(), setAll: () => {} },
   });
   const { data: { user } } = await supabase.auth.getUser();
-  return user?.email ?? null;
+  return isHouseEmail(user?.email) ? user!.email! : null;
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {

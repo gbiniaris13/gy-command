@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import { isHouseEmail } from "@/lib/house-user";
 
 const SUPABASE_URL = "https://ojpcmnnqohxlfsudvxcz.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable__yNJKcssEsLPHv0Xuh-f7A_HW447VM0";
@@ -30,7 +31,7 @@ async function hasDashboardSession(request: NextRequest): Promise<boolean> {
     const {
       data: { user },
     } = await supabase.auth.getUser();
-    return !!user;
+    return isHouseEmail(user?.email);
   } catch {
     return false;
   }
@@ -99,8 +100,10 @@ export async function middleware(request: NextRequest) {
   });
 
   const {
-    data: { user },
+    data: { user: signedIn },
   } = await supabase.auth.getUser();
+  // A signed-in stranger is treated exactly like nobody.
+  const user = isHouseEmail(signedIn?.email) ? signedIn : null;
 
   // 2026-08-05 — a durable "this browser belongs to the house" marker.
   // The Salon open counter used to ask only "is there a live dashboard

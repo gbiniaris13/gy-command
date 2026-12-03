@@ -2,6 +2,7 @@
 // requests, to autocomplete the new-request form (address book). Admin-gated,
 // read-only. Returns the most recent unique contact per email.
 
+import { isHouseEmail } from "@/lib/house-user";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
@@ -18,7 +19,7 @@ async function adminEmail(): Promise<string | null> {
     cookies: { getAll: () => jar.getAll(), setAll: () => {} },
   });
   const { data: { user } } = await supabase.auth.getUser();
-  return user?.email ?? null;
+  return isHouseEmail(user?.email) ? user!.email! : null;
 }
 
 export async function GET() {
