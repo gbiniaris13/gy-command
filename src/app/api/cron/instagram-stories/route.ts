@@ -459,7 +459,7 @@ async function _observedImpl(req?: Request) {
   // when the response is image/png ("Only photo or video can be
   // accepted as media type"). Workaround: pre-render the composed
   // image, upload to a public Supabase Storage bucket, then hand
-  // Meta that static URL. Free (1 GB tier), 7-day auto-prune.
+  // Meta that static URL. Free (1 GB tier), 2-day auto-prune.
   //
   // The OG endpoint also accepts a top caption (title + subtitle)
   // so every story is visually self-contained — no more silent
