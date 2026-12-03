@@ -13,7 +13,7 @@ export const FLEET_FLAGS: FleetFlag[] = [
     yacht: "AZUL",
     since: "2026-12-03",
     field: "home port",
-    text: "Home port not confirmed: the site says Athens (Alimos), Istion is reported to say Corfu. George confirms it with Istion. Until then do not quote embarkation, delivery or redelivery fees for her.",
+    text: "Home port not confirmed: the site says Athens (Alimos), her manager is reported to say Corfu. George confirms it with them. Until then do not quote embarkation, delivery or redelivery fees for her.",
   },
 ];
 
