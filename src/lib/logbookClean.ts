@@ -21,6 +21,7 @@
 // Stored under one new key, `${PREFIX}_clean`. Nothing else is written.
 
 import { createServiceClient } from "./supabase-server";
+import { inflatedOn, INFLATED_SPANS } from "./logbookMarks";
 
 const PREFIX = process.env.LOGBOOK_KEY_PREFIX || "logbook";
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -51,8 +52,9 @@ export const KNOWN_GAPS: { from: string; to: string; what: "ai"; label: string }
 // every chart say that before and after are not counted the same way.
 // `what` = the columns it touches.
 export const MEASUREMENT_CHANGES: { day: string; what: ("people" | "time")[]; label: string }[] = [
-  // Live 2026-12-03 18:17 Athens, site d8264016.
-  { day: "2026-12-03", what: ["people", "time"], label: "νέο banner συγκατάθεσης και νέα καταγραφή χρόνου στο site" },
+  // Live 2026-12-03 18:17 Athens, site d8264016. Since 2026-12-06 this line is
+  // the time only; what it did to the people is INFLATED_SPANS (logbookMarks).
+  { day: "2026-12-03", what: ["time"], label: "νέα καταγραφή χρόνου στο site, «Έμειναν και διάβασαν» δεν συγκρίνεται με πριν" },
 ];
 
 // ════════════════════════════════════════════════════════════════════
@@ -239,7 +241,7 @@ export type ParityLine = { what: string; clean: number; site: number };
 
 export type CleanMark = {
   date: string;
-  kind: "gap" | "ai-undercount" | "gsc-automation" | "parity" | "measurement";
+  kind: "gap" | "ai-undercount" | "gsc-automation" | "parity" | "measurement" | "inflated";
   label: string;
 };
 
@@ -359,6 +361,11 @@ export function cleanDay(sessions: Session[], times: number[], date: string): Cl
 export function measurementMarks(dates: string[], changes = MEASUREMENT_CHANGES): CleanMark[] {
   const has = new Set(dates);
   return changes.filter((c) => has.has(c.day)).map((c) => ({ date: c.day, kind: "measurement" as const, label: `αλλαγή μέτρησης: ${c.label}` }));
+}
+
+// Rule 13, addition of 2026-12-06: every day of a span measured inflated.
+export function inflatedMarks(dates: string[], spans = INFLATED_SPANS): CleanMark[] {
+  return dates.filter((d) => inflatedOn(d, spans)).map((d) => ({ date: d, kind: "inflated" as const, label: inflatedOn(d, spans)!.label }));
 }
 
 // The same marks for a report that compares days of its own (Telegram): the
@@ -591,6 +598,7 @@ export async function refreshClean(opts: { backfill?: boolean; months?: string[]
   }
   // Rule 13: the days the measuring itself changed.
   out.marks.push(...measurementMarks(dates));
+  out.marks.push(...inflatedMarks(dates));
   // Rule 9: Search Console clicks that look automated.
   const gsc = await readSetting<SiteGsc>("gsc");
   for (const date of dates) {

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DayCounts, DaySnapshot, GscDay, LogbookData, SeoMover, TopVisitor } from "@/lib/logbook";
 import type { CleanMark, LogbookClean } from "@/lib/logbookClean";
+import { ENGAGED_CHANGED_FROM, ENGAGED_NOTE, INFLATED_SHORT, inflatedOn } from "@/lib/logbookMarks";
 
 // THE LOGBOOK. George's brief (6/11/2026): "με μια ματιά να βλέπω πώς
 // πήγε η προηγούμενη μέρα, να κρατάει όλο το ιστορικό και κάθε μήνα να
@@ -449,7 +450,7 @@ function Chart({ buckets, series, kind, selected, onSelect, format, lowerIsBette
 // this section is read from `logbook_clean`; nothing above it changed.
 
 type MarkKind = CleanMark["kind"];
-const PEOPLE_KINDS: MarkKind[] = ["gap", "ai-undercount", "parity", "measurement"];
+const PEOPLE_KINDS: MarkKind[] = ["gap", "ai-undercount", "parity", "measurement", "inflated"];
 const REQUEST_KINDS: MarkKind[] = ["gap", "ai-undercount", "parity"];
 const GOOGLE_KINDS: MarkKind[] = ["gap", "gsc-automation"];
 
@@ -522,6 +523,7 @@ const KIND_LABEL: Record<MarkKind, string> = {
   "gsc-automation": "πιθανά κλικ αυτοματισμού στο Search Console",
   parity: "δεν ταιριάζει με το site",
   measurement: "αλλαγή μέτρησης, πριν και μετά δεν μετριούνται ίδια",
+  inflated: "φουσκωμένη μέτρηση (Άνθρωποι, ΗΠΑ, Απευθείας), όχι πραγματική άνοδος",
 };
 
 function CleanSection({ clean, days, gsc }: { clean: LogbookClean | null; days: Record<string, DayCounts>; gsc: Record<string, GscDay> }) {
@@ -767,6 +769,10 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
   const before = (pick: (d: string) => number | null) => Array.from({ length: 7 }, (_, i) => pick(addDays(selected, -(i + 1))));
   const trail = (pick: (d: string) => number | null) => Array.from({ length: 14 }, (_, i) => pick(addDays(selected, i - 13)));
   const v = (k: keyof DayCounts) => (d: string) => (days[d] ? days[d][k] : null);
+  // «Έμειναν και διάβασαν» is compared only with days measured the same way.
+  const engagedNew = selected >= ENGAGED_CHANGED_FROM;
+  const vEngaged = (d: string) => ((d >= ENGAGED_CHANGED_FROM) === engagedNew ? v("engaged")(d) : null);
+  const inflatedDay = !!inflatedOn(selected);
   const gv = (i: number) => (d: string) => (gsc[d] ? gsc[d][i] : null);
 
   const share = c.people ? Math.round((c.us / c.people) * 100) : 0;
@@ -876,6 +882,12 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
       const notes: string[] = [];
       if (ym === FIRST_VISITOR_DAY.slice(0, 7)) notes.push(`επισκέπτες από ${dayTiny(FIRST_VISITOR_DAY)}`);
       if (running && lastVisitorDay) notes.push(`ως ${dayTiny(lastVisitorDay)}`);
+      const inflatedDays = vd.filter((d) => inflatedOn(d));
+      if (inflatedDays.length) notes.push(`φουσκωμένη μέτρηση ${dayTiny(inflatedDays[0])}${inflatedDays.length > 1 ? `-${dayTiny(inflatedDays[inflatedDays.length - 1])}` : ""} (Άνθρωποι, ΗΠΑ), όχι πραγματική άνοδος`);
+      // «Διάβασαν» is measured differently from 3/12: the month that holds
+      // the change is not compared with the month before it.
+      const engagedCrosses = prev < ENGAGED_CHANGED_FROM.slice(0, 7) && end >= ENGAGED_CHANGED_FROM;
+      if (engagedCrosses) notes.push(`Διάβασαν: ${ENGAGED_NOTE}`);
 
       // What the month is measured against.
       const sameDay = (day: string | null) => {
@@ -914,7 +926,7 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
           people: visitorsComparable && uniqueBefore ? pct(rec ? rec.people : null, uniqueBefore.people) : null,
           us: visitorsComparable && uniqueBefore ? pct(rec ? rec.us : null, uniqueBefore.us) : null,
           ai: visitorsComparable && uniqueBefore && typeof uniqueBefore.ai === "number" ? pct(rec && typeof rec.ai === "number" ? rec.ai : null, uniqueBefore.ai) : null,
-          engaged: pct(engaged, vBefore("engaged")),
+          engaged: engagedCrosses ? null : pct(engaged, vBefore("engaged")),
           yachtViewers: pct(yachtViewers, vBefore("yachtViewers")),
           requests: requestsComparable ? pct(requests, vBefore("requests")) : null,
           clicks: googleComparable && gBefore ? pct(g.clicks, gBefore.clicks) : null,
@@ -980,10 +992,10 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
         <p className="mt-3 max-w-3xl text-[17px] leading-relaxed" style={{ color: NAVY }}>{summary}</p>
 
         <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Tile big label="Άνθρωποι στο site" value={num(c.people)} delta={deltaOf(c.people, before(v("people")))} spark={trail(v("people"))} />
-          <Tile label="Από ΗΠΑ" value={num(c.us)} note={c.people ? `${share}% των ανθρώπων` : undefined} delta={deltaOf(c.us, before(v("us")))} />
+          <Tile big label="Άνθρωποι στο site" value={num(c.people)} note={inflatedDay ? INFLATED_SHORT : undefined} delta={deltaOf(c.people, before(v("people")))} spark={trail(v("people"))} />
+          <Tile label="Από ΗΠΑ" value={num(c.us)} note={[c.people ? `${share}% των ανθρώπων` : "", inflatedDay ? INFLATED_SHORT : ""].filter(Boolean).join(", ") || undefined} delta={deltaOf(c.us, before(v("us")))} />
           <Tile label="Αιτήματα" value={num(c.requests)} note={c.requests ? undefined : "κανένα αυτή τη μέρα"} />
-          <Tile label="Έμειναν και διάβασαν" value={num(c.engaged)} delta={deltaOf(c.engaged, before(v("engaged")))} />
+          <Tile label="Έμειναν και διάβασαν" value={num(c.engaged)} note={engagedNew ? ENGAGED_NOTE : undefined} delta={deltaOf(c.engaged, before(vEngaged))} />
           <Tile label="Άνοιξαν σκάφος" value={num(c.yachtViewers)} delta={deltaOf(c.yachtViewers, before(v("yachtViewers")))} />
           <Tile label="Ζεστοί επισκέπτες" value={num(c.hot)} note="έμειναν ώρα ή είδαν πολλά σκάφη" />
           <Tile label="Ήρθαν από AI" value={num(c.ai)} note="ChatGPT, Perplexity και παρόμοια" />
