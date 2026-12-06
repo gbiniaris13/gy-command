@@ -13,15 +13,16 @@ export type InflatedColumn = "people" | "us" | "direct";
 export type InflatedSpan = { from: string; to: string | null; what: InflatedColumn[]; label: string };
 
 // From 3/12 18:17 Athens (site d8264016) visitors without the visitor id were
-// counted once per visit. `to` = the day the id went back on every visitor,
-// written in the same hour as George's Promote of that fix; null until then.
-// That day is marked too.
+// counted once per visit. `to` = the day the id went back on every visitor:
+// site ebced8bc, Promote of dpl_DxLvxj4vevT7Tgr8A6jqfP5UXXEe on 6/12/2026 at
+// 15:58 Athens (13:58 UTC). That day is marked too, since its first hours
+// were still counted the old way.
 export const INFLATED_SPANS: InflatedSpan[] = [
   {
     from: "2026-12-03",
-    to: null,
+    to: "2026-12-06",
     what: ["people", "us", "direct"],
-    label: "φουσκωμένη μέτρηση: Άνθρωποι, ΗΠΑ και Απευθείας μετρήθηκαν μία φορά ανά επίσκεψη για όσους δεν είχαν αναγνωριστικό, όχι πραγματική άνοδος",
+    label: "φουσκωμένη μέτρηση από 3/12 18:17 έως 6/12 15:58 (ώρα Αθήνας): Άνθρωποι, ΗΠΑ και Απευθείας μετρήθηκαν μία φορά ανά επίσκεψη για όσους δεν είχαν αναγνωριστικό, όχι πραγματική άνοδος",
   },
 ];
 export const INFLATED_SHORT = "φουσκωμένη μέτρηση, όχι πραγματική άνοδος";
