@@ -19,6 +19,7 @@ import { renderProposalPdf } from "@/lib/helm/render";
 import { uploadProposalPdf } from "@/lib/helm/storage";
 import { optimizedUrl } from "@/lib/helm/cloudinary";
 import { assertWhiteLabelClean } from "@/lib/helm/whitelabel";
+import { getSetting } from "@/lib/google-api";
 import { fleetPhotosForNames } from "@/lib/helm/fleet-photo";
 import { dossiersForNames, dossierKey } from "@/lib/helm/dossier";
 
@@ -866,6 +867,19 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       const withPhoto = sorted.find((y) => y.images?.main);
       if (withPhoto?.images?.main) images.cover = withPhoto.images.main as string;
 
+      // White label (2026-12-07): an advisor forwards the PDF as their own, so
+      // an empty "YACHT IMAGE" box must never reach them (it did on 5/11).
+      // Stop here, before any AI call or render, and say which yacht.
+      if (whiteLabel) {
+        const noPhoto = sorted.filter((y) => !y.images?.main).map((y) => y.name);
+        if (noPhoto.length) {
+          return NextResponse.json({
+            error: `Nothing was made: ${noPhoto.join(", ")} ${noPhoto.length === 1 ? "has" : "have"} no photo (or the photo could not be loaded). ` +
+              `Add a photo on the card, or exclude the yacht, then press Generate again.`,
+          }, { status: 400 });
+        }
+      }
+
     // 2026-10-18: a later edition for the same client says so in one line.
     const editionUpdateNote = (() => {
       const exn = (r.extraction && typeof r.extraction === "object" ? r.extraction : {}) as { edition_no?: unknown; edition_history?: { replaced?: boolean }[] };
@@ -942,6 +956,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       );
 
       if (cleanWeeks.length) proposal.custom_weeks = cleanWeeks;
+      // White-label look (2026-12-07): the ivory paper edition by default. The
+      // settings row helm_advisor_pdf_style = "classic" brings back the navy
+      // document with no deploy (George's way back).
+      if (whiteLabel) {
+        const style = await getSetting("helm_advisor_pdf_style").catch(() => null);
+        proposal.pdf_style = (style ?? "").trim().toLowerCase() === "classic" ? "classic" : "ivory";
+      }
       // George's own cover sub-line (max 100 chars = two elegant centered
       // lines). Empty => the template's guarded auto line.
       const coverLine =

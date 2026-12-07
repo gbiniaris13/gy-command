@@ -176,6 +176,10 @@ export type CombinedProposal = {
    *  legs + notes in the panel (hard char limits enforced there AND clamped
    *  server-side); the template only typesets. Absent/empty => no week pages. */
   custom_weeks?: CustomWeek[];
+  /** White-label look (2026-12-07). "ivory" = the paper edition George chose
+   *  for travel advisors; absent / "classic" = the navy document, unchanged.
+   *  Read ONLY when white_label is true. */
+  pdf_style?: "classic" | "ivory";
   /** GEORGE-WRITTEN cover sub-line (2026-07-15: the auto line printed his
    *  internal card note under the client's name). When present it renders
    *  verbatim under the cover title; empty => the guarded auto line. */
@@ -385,6 +389,9 @@ function cleanSpecLine(input?: string | null): string {
   // client catches instantly: "8 guest" (singular) and continental decimal
   // commas in dimensions ("27,60 m" / "90,7 ft").
   s0 = s0
+    // "4 guests CABINS" (seen on two white-label PDFs, 2026-11-05): the
+    // supplier's "guest cabins" fused with the count. It means 4 cabins.
+    .replace(/(\d+)\s*guests?\s+(cabins?)\b/gi, "$1 $2")
     .replace(/(\d)\s*guest\b(?!s)/gi, "$1 guests")
     .replace(/(\d),(\d{1,2})\s*(m|ft)\b/gi, "$1.$2 $3");
   const s = s0;
@@ -1856,7 +1863,7 @@ function customWeekPages(d: CombinedProposal): string[] {
         .join("");
       return `
 <div class="page"><div class="pad" style="display:flex;flex-direction:column;">
-  <div class="sec-title">A Week Like This &mdash; ${e(wk.title.trim())}</div>
+  <div class="sec-title">A Week Like This &#183; ${e(wk.title.trim())}</div>
   <hr class="hair" style="margin:5mm 0 2mm;">
   <p class="body" style="font-size:9.5pt;line-height:1.6;margin-top:3mm;color:var(--ivory-dim);">
     A sample rhythm for the week, drawn from routes we actually run. Every day is adjusted on board
@@ -1927,6 +1934,7 @@ function customWeekPages(d: CombinedProposal): string[] {
 */
 
 function renderCombined(d: CombinedProposal): string {
+  if (d.white_label && d.pdf_style === "ivory") return renderCombinedIvory(d);
   const pages: string[] = [];
   const yachts = d.yachts ?? [];
   const client = d.client_name;
@@ -1978,7 +1986,7 @@ function renderCombined(d: CombinedProposal): string {
   if (introParas) {
     pages.push(`
 <div class="page"><div class="pad">
-  <div class="sec-title">A Note From Your Broker</div>
+  <div class="sec-title">${d.white_label ? "A Note on This Selection" : "A Note From Your Broker"}</div>
   <hr class="hair" style="margin:5mm 0 8mm;">
   <div class="body">${introParas}</div>
   ${d.white_label ? "" : `<div style="margin-top:10mm;">
@@ -2295,7 +2303,7 @@ function keyInfoPageWeekly(d: CombinedProposal): string {
     : `
       <div><div class="label">Payment</div>
       <p class="body" style="font-size:9pt;margin-top:2mm;">Typically 50% of the net charter fee on signing the MYBA agreement, with the
-      remaining 50%, plus VAT, the APA and any extras, due around four to five weeks before embarkation. Availability is confirmed only
+      remaining 50%, plus VAT, the APA and any extras, due 45 days before embarkation. Availability is confirmed only
       at the moment of booking.</p>
       <p class="body" style="font-size:7pt;color:var(--ivory-dim);margin-top:2mm;line-height:1.45;">These payment terms follow the MYBA
       standard agreement, under which the great majority of charters are contracted; other contract forms are used on occasion.</p></div>`;
@@ -2323,7 +2331,7 @@ function keyInfoPageWeekly(d: CombinedProposal): string {
   <div class="next-band">
     <div class="n-lab">What Happens Next</div>
     <div class="n-steps">
-      <div class="n-step"><div class="n-num">1</div>Reply with the one or two yachts that speak to you &mdash; a single line is enough.</div>
+      <div class="n-step"><div class="n-num">1</div>Reply with the one or two yachts that speak to you. A single line is enough.</div>
       <div class="n-step"><div class="n-num">2</div>We confirm live availability with each owner the same day and hold nothing without your go-ahead.</div>
       <div class="n-step"><div class="n-num">3</div>On your word, the MYBA agreement is issued and your dates are secured.</div>
     </div>
@@ -2398,6 +2406,448 @@ function keyInfoPageNonWeekly(d: CombinedProposal, ctype: CharterType): string {
   </div>
   <div style="margin-top:auto;">${footerBlock(d)}</div>
 </div></div>`;
+}
+
+// ============================================================= IVORY EDITION
+// White-label paper look for travel advisors (George, 2026-12-07: "η Α").
+// The Edition's palette on paper: ivory page, navy ink, the Edition's gold for
+// small labels and fine rules, Cinzel names, Cormorant to read, Montserrat for
+// labels. Quieter than the Edition: no buttons, no letter in George's voice,
+// no client or agent name. Reached ONLY when white_label && pdf_style ===
+// "ivory"; every other render path above is untouched. The money logic is the
+// same computePricing / periods / extras blocks the classic page uses, so the
+// figures are identical; only the type and the page around them change.
+// =============================================================
+
+const IVORY_CSS = `
+:root{
+  --navy:#F8F5F0; --navy-deep:#EFE9DF; --navy-soft:#F1ECE3;
+  --gold:#A8873B; --gold-soft:#8E7130; --ivory:#17263A; --ivory-dim:rgba(23,38,58,.72);
+  --slate:rgba(23,38,58,.50); --hair:rgba(23,38,58,.15);
+}
+body{background:var(--navy);color:var(--ivory);}
+.gold-metal,.price-hero,.cost-total .amt,.sec-title{background:none;-webkit-background-clip:border-box;
+  background-clip:border-box;-webkit-text-fill-color:currentColor;filter:none;}
+.sec-title{color:var(--gold);}
+.label{font-family:'Montserrat',sans-serif;font-weight:600;font-size:6.8pt;letter-spacing:.26em;}
+.body{font-weight:400;}
+.deal{background:rgba(255,255,255,.55);box-shadow:inset 0 0 0 .6pt rgba(168,135,59,.55);}
+.deal-row{border-bottom:1px solid var(--hair);}
+.deal-row .d-amt{color:var(--ivory);}
+.deal-cell .d-val{color:var(--ivory);}
+.inside,.next-band{background:none;}
+.photo{box-shadow:none;}
+.photo::after{background:none;}
+.pstrip .ps{box-shadow:none;}
+.photo-fit .pf-bg{filter:blur(16px) brightness(1.02) saturate(.9);}
+.periods .po-row,.periods .po-cmp .pc-cell{border-bottom-color:var(--hair);}
+.deal-extras{border-top-color:var(--hair);}
+.wk td{border-bottom-color:var(--hair);}
+.wk td.w-leg{color:var(--ivory);}
+.pfoot{font-family:'Montserrat',sans-serif;font-weight:500;font-size:5.8pt;letter-spacing:.24em;
+  color:var(--slate);border-top:1px solid var(--hair);left:20mm;right:20mm;bottom:11mm;padding-top:3mm;}
+
+.iv-lab{font-family:'Montserrat',sans-serif;font-weight:600;font-size:6.6pt;letter-spacing:.26em;
+  text-transform:uppercase;color:var(--gold);}
+.iv-lab.dim{color:var(--slate);}
+.iv-rule{width:14mm;height:.6pt;background:var(--gold);margin:4mm auto;}
+.iv-dia{display:inline-block;width:1.5mm;height:1.5mm;background:var(--gold);transform:rotate(45deg);
+  vertical-align:middle;margin:0 2.4mm;}
+.iv-h2{font-family:'Cinzel',serif;font-weight:500;font-size:19pt;letter-spacing:.05em;color:var(--ivory);
+  margin:2.5mm 0 5mm;line-height:1.15;}
+
+/* cover */
+.iv-cover .iv-mast{position:absolute;top:13mm;left:0;right:0;text-align:center;}
+.iv-cover .iv-photo{position:absolute;top:30mm;left:0;right:0;height:150mm;background-size:cover;background-position:center;}
+.iv-cover .iv-block{position:absolute;left:24mm;right:24mm;text-align:center;}
+.iv-cover h1{font-family:'Cinzel',serif;font-weight:500;font-size:30pt;letter-spacing:.06em;color:var(--ivory);
+  line-height:1.12;margin:3mm 0 4mm;}
+.iv-cover .iv-sub{font-family:'Cormorant',serif;font-style:italic;font-size:14pt;color:var(--ivory-dim);line-height:1.45;text-wrap:balance;}
+.iv-cover .iv-facts{margin-top:2mm;font-family:'Montserrat',sans-serif;font-weight:500;font-size:6.8pt;
+  letter-spacing:.24em;text-transform:uppercase;color:var(--ivory-dim);}
+.iv-cover .iv-conf{position:absolute;bottom:12mm;left:0;right:0;text-align:center;}
+
+/* note + glance */
+.iv-inner{position:absolute;top:22mm;left:22mm;right:22mm;}
+.iv-letter p{font-family:'Cormorant',serif;font-size:12.6pt;line-height:1.62;color:var(--ivory-dim);margin-bottom:3.2mm;}
+.iv-grow{display:grid;grid-template-columns:9mm 1fr auto;align-items:baseline;gap:0 3mm;
+  border-top:1px solid var(--hair);padding:4mm 0;}
+.iv-grow:last-child{border-bottom:1px solid var(--hair);}
+.iv-grow .n{font-family:'Cinzel',serif;font-size:9pt;color:var(--gold);}
+.iv-grow .nm{font-family:'Cinzel',serif;font-size:13pt;letter-spacing:.06em;color:var(--ivory);}
+.iv-grow .tr{font-family:'Montserrat',sans-serif;font-weight:600;font-size:5.8pt;letter-spacing:.24em;
+  text-transform:uppercase;color:var(--gold);margin-left:3mm;white-space:nowrap;}
+.iv-grow .meta{font-family:'Montserrat',sans-serif;font-size:7.6pt;color:var(--ivory-dim);margin-top:1.2mm;}
+.iv-grow .px{font-family:'Cormorant',serif;font-size:14pt;text-align:right;white-space:nowrap;color:var(--ivory);}
+.iv-grow .px small{display:block;font-family:'Montserrat',sans-serif;font-size:5.8pt;letter-spacing:.2em;
+  text-transform:uppercase;color:var(--slate);}
+.iv-note{font-family:'Montserrat',sans-serif;font-size:7pt;line-height:1.7;color:var(--slate);margin-top:4mm;}
+
+/* yacht */
+.iv-y .iv-head{text-align:center;}
+.iv-y .iv-name{font-family:'Cinzel',serif;font-weight:500;letter-spacing:.09em;color:var(--ivory);
+  margin:1.5mm 0 2mm;line-height:1.08;}
+.iv-y .iv-spec{font-family:'Montserrat',sans-serif;font-weight:600;font-size:6.6pt;letter-spacing:.2em;
+  text-transform:uppercase;color:var(--ivory-dim);line-height:1.6;}
+.iv-y .iv-voy{font-family:'Montserrat',sans-serif;font-weight:600;font-size:6.4pt;letter-spacing:.22em;
+  text-transform:uppercase;color:var(--gold);margin-top:1.6mm;}
+.iv-y .iv-datenote{font-family:'Cormorant',serif;font-style:italic;font-size:10pt;color:var(--ivory-dim);margin-top:1mm;}
+.iv-y .iv-num{position:absolute;top:16mm;right:20mm;font-family:'Cinzel',serif;font-size:11pt;color:rgba(168,135,59,.6);}
+.iv-y .iv-cols{display:grid;grid-template-columns:1fr 66mm;gap:9mm;margin-top:5mm;}
+.iv-y .iv-desc{font-family:'Cormorant',serif;font-size:11.6pt;line-height:1.5;color:var(--ivory-dim);}
+.iv-y .iv-inside{margin-top:3.5mm;border-left:.8pt solid var(--gold);padding:.5mm 0 .5mm 4mm;}
+.iv-y .iv-inside p{font-family:'Cormorant',serif;font-style:italic;font-size:11.4pt;line-height:1.48;color:var(--ivory);margin-top:1mm;}
+.iv-y .iv-sect{margin-top:3.6mm;}
+.iv-y ul.iv-hl{list-style:none;margin-top:1.4mm;}
+.iv-y ul.iv-hl li{font-family:'Cormorant',serif;font-size:10.8pt;line-height:1.42;color:var(--ivory-dim);padding-left:4mm;position:relative;}
+.iv-y ul.iv-hl li::before{content:"";position:absolute;left:.4mm;top:2.1mm;width:1.4mm;height:1.4mm;
+  background:var(--gold);transform:rotate(45deg);}
+.iv-y .iv-toys{font-family:'Cormorant',serif;font-size:10.6pt;line-height:1.42;color:var(--ivory-dim);margin-top:1mm;}
+.iv-money{border:.6pt solid rgba(168,135,59,.55);padding:4.5mm 5mm 4mm;background:rgba(255,255,255,.55);}
+.iv-money .r{display:flex;justify-content:space-between;gap:3mm;font-family:'Montserrat',sans-serif;
+  font-size:7.8pt;color:var(--ivory-dim);padding:1.5mm 0;}
+.iv-money .r b{font-weight:500;color:var(--ivory);white-space:nowrap;font-variant-numeric:tabular-nums;}
+.iv-money .r.muted{font-size:7pt;color:var(--slate);padding-top:0;}
+.iv-money .tot{border-top:.6pt solid var(--gold);margin-top:2mm;padding-top:3mm;}
+.iv-money .big{font-family:'Cormorant',serif;font-size:19pt;color:var(--ivory);text-align:right;line-height:1.1;margin-top:1mm;}
+.iv-money .exact{font-family:'Montserrat',sans-serif;font-size:6.3pt;color:var(--slate);text-align:right;margin-top:.6mm;}
+.iv-money .ni{font-family:'Montserrat',sans-serif;font-size:6.3pt;line-height:1.55;color:var(--slate);margin-top:3mm;}
+.iv-crew{margin-top:4mm;font-family:'Montserrat',sans-serif;font-size:7pt;line-height:1.55;color:var(--ivory-dim);}
+.iv-crew em{display:block;font-style:normal;font-size:6.1pt;color:var(--slate);}
+.iv-y .deal-brochure{text-align:left;font-family:'Montserrat',sans-serif;font-weight:600;font-size:6.2pt;
+  letter-spacing:.24em;color:var(--gold);margin-top:3mm;}
+
+/* good to know */
+.iv-k .iv-grid{display:grid;grid-template-columns:1fr 1fr;gap:8mm 11mm;margin-top:2mm;}
+.iv-k .iv-grid p{font-family:'Cormorant',serif;font-size:11.4pt;line-height:1.52;color:var(--ivory-dim);margin-top:1.6mm;}
+.iv-steps{margin-top:11mm;border-top:1px solid var(--hair);padding-top:6mm;}
+.iv-steps .row{display:grid;gap:6mm;margin-top:4mm;}
+.iv-steps .n{font-family:'Cinzel',serif;font-size:16pt;color:var(--gold);}
+.iv-steps p{font-family:'Cormorant',serif;font-size:10.8pt;line-height:1.42;color:var(--ivory);margin-top:1mm;}
+.iv-closing{position:absolute;left:30mm;right:30mm;bottom:24mm;text-align:center;}
+.iv-closing .t{font-family:'Montserrat',sans-serif;font-size:6.1pt;letter-spacing:.16em;line-height:2;
+  text-transform:uppercase;color:var(--slate);}
+`;
+
+const IV_NUM = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
+const IV_MONTHS = ["january", "february", "march", "april", "may", "june", "july",
+  "august", "september", "october", "november", "december"];
+
+/** "€ 52,540" / "€ 18,885.45" -> 52540 / 18885.45 (null when not a figure). */
+function ivEurNum(s?: string | null): number | null {
+  if (!s) return null;
+  const n = Number(String(s).replace(/[^0-9.]/g, ""));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** The Edition's rounding: nearest hundred, "around EUR 52,500". */
+function ivAround(n: number): string {
+  return "EUR " + (Math.floor(n / 100 + 0.5) * 100).toLocaleString("en-US");
+}
+
+/** "Seabarit LX" -> "SEABARIT LX" sized so a long name stays on one line. */
+function ivNameSize(name: string): string {
+  const n = (name || "").length;
+  return n <= 14 ? "27pt" : n <= 19 ? "22pt" : n <= 24 ? "18pt" : "15pt";
+}
+
+/** "5 cabins · 10 guests · crew of 3 · from Athens", read off the spec and
+ *  voyage lines (the Salon's glance rule). A fact not on the line is not shown. */
+function ivFacts(y: CombinedYacht): string {
+  const spec = y.spec_line ?? "";
+  const gue = spec.match(/(\d+)\s*GUESTS?\b(?!\s+cabins?)/i)?.[1];
+  const cab = spec.match(/(\d+)\s*(?:guests?\s+)?CABINS?/i)?.[1];
+  const crew = spec.match(/CREW OF\s*(\d+)/i)?.[1];
+  const from = (y.voyage_line ?? "").split(/\s*(?:->|→)\s*/)[0]?.split("·")[0]?.trim() ?? "";
+  return [
+    gue ? `${gue} guests` : "",
+    cab ? `${cab} cabins` : "",
+    crew ? `crew of ${crew}` : "",
+    from && from.length <= 24 ? `from ${from.charAt(0).toUpperCase() + from.slice(1).toLowerCase()}` : "",
+  ].filter(Boolean).join(" · ");
+}
+
+/** Sentence-case a supplier highlight ("extensive fly bridge" -> "Extensive fly bridge"). */
+function ivCap(s: string): string {
+  const t = String(s ?? "").replace(/\s+/g, " ").replace(/[.;,]+$/, "").trim();
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : "";
+}
+
+/** Rough height (mm) of a paragraph in the yacht page's left column. */
+function ivLinesMm(text: string, charsPerLine: number, lineMm: number): number {
+  return Math.ceil((text || "").length / charsPerLine) * lineMm;
+}
+
+function ivFooter(d: CombinedProposal, right: string): string {
+  return `<div class="pfoot"><span>Confidential</span><span>${right}</span></div>`;
+}
+
+function ivCover(d: CombinedProposal): string {
+  const cover = (d.images ?? {}).cover;
+  const yachts = d.yachts ?? [];
+  const period = (d.period ?? "").trim();
+  const months = IV_MONTHS.filter((m) => new RegExp(`\\b${m}\\b`, "i").test(period));
+  const title = months.length === 1
+    ? `The ${months[0].charAt(0).toUpperCase() + months[0].slice(1)} Selection`
+    : "A Private Selection";
+  const coverLine = (d.cover_line ?? "").trim().slice(0, 100);
+  const guests = (d.guests ?? "").toString().trim();
+  const area = (d.area ?? "").toString().trim();
+  const auto = [
+    guests && guests.length <= 24 ? (/guest/i.test(guests) ? guests : `${guests} guests`) : "",
+    area && area.length <= 48 ? area : "",
+  ].filter(Boolean).join(" · ");
+  const n = yachts.length;
+  const count = n > 1 ? `${IV_NUM[n] ?? n} yachts &nbsp;&#183;&nbsp; side by side` : "";
+  const top = cover ? 192 : 92;
+  return `
+<div class="page iv-cover">
+  <div class="iv-mast"><span class="iv-lab dim">A private charter proposal &nbsp;&#183;&nbsp; Greece</span></div>
+  ${cover ? `<div class="iv-photo" style="background-image:url(${cover})"></div>` : ""}
+  <div class="iv-block" style="top:${top}mm;">
+    ${period ? `<div class="iv-lab">${e(period)}</div>` : ""}
+    <h1>${e(title)}</h1>
+    ${coverLine ? `<div class="iv-sub">${e(coverLine)}</div>` : auto ? `<div class="iv-facts">${e(auto)}</div>` : ""}
+    ${count ? `<div class="iv-rule"></div><div class="iv-facts">${count}</div>` : ""}
+  </div>
+  <div class="iv-conf"><span class="iv-lab dim">Confidential &nbsp;&#183;&nbsp; prepared solely for the named recipient</span></div>
+</div>`;
+}
+
+function ivNoteAndGlance(d: CombinedProposal): string[] {
+  const yachts = d.yachts ?? [];
+  const n = yachts.length;
+  const prs = yachts.map((y) => computePricing(y.pricing));
+  const allAllIn = n > 0 && yachts.every((y, i) => !hasPeriodOptions(y) && !!prs[i].all_in);
+  const weekly = charterType(d) === "weekly";
+  const paras: string[] = [];
+  if (n === 1) {
+    paras.push("One yacht follows, chosen from current availability for these dates.");
+  } else {
+    paras.push(`${IV_NUM[n] ?? n} yachts follow, chosen from current availability for these dates. ` +
+      (n >= 3 ? "They run from genuine value to the most distinctive option, so they can be weighed side by side."
+        : "They can be weighed side by side."));
+  }
+  if (allAllIn && weekly) {
+    paras.push("Every figure is shown all in: the charter fee, the provisioning allowance and VAT at each yacht's own rate. The exact breakdown sits on each yacht's page.");
+  }
+  paras.push(n > 1
+    ? "Reply with the one or two names that speak to you, and live availability is confirmed with the owner the same day."
+    : "A single line is enough to have live availability confirmed with the owner the same day.");
+
+  const rows = yachts.map((y, i) => {
+    const pr = prs[i];
+    const num = ivEurNum(pr.all_in);
+    const facts = [y.type ?? "", ivFacts(y)].filter(Boolean).join(" · ");
+    const price = hasPeriodOptions(y)
+      ? `See periods<small>on her page</small>`
+      : num && pr.all_in
+        ? `around ${ivAround(num)}<small>${pr.all_inclusive || weekly ? "all in" : "estimate"}</small>`
+        : `${pr.headline || pr.charter_fee_disp || ""}<small>charter fee</small>`;
+    return `
+    <div class="iv-grow"><div class="n">${String(i + 1).padStart(2, "0")}</div>
+      <div><div class="nm">${e(y.name.toUpperCase())}${y.tier_label ? `<span class="tr">${e(y.tier_label)}</span>` : ""}</div>
+        ${facts ? `<div class="meta">${e(facts)}</div>` : ""}</div>
+      <div class="px">${price}</div></div>`;
+  }).join("");
+  const fine = (weekly
+    ? "All-in figures include the charter fee, APA and VAT at each yacht's certified rate. Crew gratuity is discretionary and not included. "
+    : "") + "Every option is subject to owner confirmation at the moment of booking.";
+  const note = `
+    <div class="iv-lab">Before you turn the page</div>
+    <div class="iv-h2">A Note on This Selection</div>
+    <div class="iv-letter">${paras.map((p) => `<p>${e(p)}</p>`).join("")}</div>`;
+  const glance = n >= 2 ? `
+    <div class="iv-lab">The selection at a glance</div>
+    <div style="margin-top:3mm">${rows}</div>
+    <div class="iv-note">${e(fine)}</div>` : "";
+  const period = e(d.period ?? "");
+  // Up to six rows share the page with the note; a longer list gets its own.
+  if (!glance || n <= 6) {
+    return [`
+<div class="page"><div class="iv-inner">${note}${glance ? `<div style="margin-top:12mm">${glance}</div>` : ""}</div>
+  ${ivFooter(d, period)}</div>`];
+  }
+  return [
+    `<div class="page"><div class="iv-inner">${note}</div>${ivFooter(d, period)}</div>`,
+    `<div class="page"><div class="iv-inner">${glance}</div>${ivFooter(d, period)}</div>`,
+  ];
+}
+
+/** The money panel. Same branches and figures as the classic deal panel; the
+ *  all-in total reads like the Edition: "around EUR 52,500" + "exactly". */
+function ivMoney(y: CombinedYacht, d: CombinedProposal): string {
+  const pr = computePricing(y.pricing);
+  const ctype = charterType(d);
+  const periodsHtml = periodOptionsBlock(y);
+  if (periodsHtml) {
+    return `<div class="deal">${periodsHtml}${brochureLink(y.links)}</div>`;
+  }
+  const yHasExtras = hasYachtExtras(y);
+  const row = (l: string, a: string, muted = false) =>
+    `<div class="r${muted ? " muted" : ""}"><span>${e(l)}</span><b>${a}</b></div>`;
+  let rows = "";
+  let total = "";
+  const totalBlock = (lab: string, figure: string | null) => {
+    const num = ivEurNum(figure);
+    if (!figure) return "";
+    return `<div class="tot"><div class="iv-lab">${lab}</div>
+      <div class="big">${num ? `around ${ivAround(num)}` : figure}</div>
+      ${num ? `<div class="exact">exactly ${figure}</div>` : ""}</div>`;
+  };
+  if (pr.day_charter) {
+    rows = pr.rows.map(([l, a]) => row(l, a)).join("");
+  } else if (ctype !== "weekly") {
+    const feeFigure = pr.net_after_discount || pr.charter_fee_disp || pr.headline;
+    rows = row("Charter fee", feeFigure) +
+      (pr.net_after_discount && pr.charter_fee_disp ? row("List rate", `<s>${pr.charter_fee_disp}</s>`, true) : "") +
+      (pr.discount_note ? row(pr.discount_note, "", true) : "");
+    if (!yHasExtras) rows += combinedExtraRows(ctype, d.terms);
+  } else if (pr.all_inclusive) {
+    rows = row("All-inclusive charter", pr.all_in ?? "") + row("APA, VAT & extras", "Included", true);
+    total = totalBlock("All in", pr.all_in);
+  } else if (pr.extras_mode) {
+    rows = row("Charter fee", pr.charter_fee_disp) + row("Operating expenses", e(y.pricing?.extras_text ?? "plus expenses"), true);
+  } else {
+    rows = row("Charter fee", pr.charter_fee_disp) +
+      (pr.discount_note ? row(pr.discount_note, "", true) : "") +
+      pr.rows.map(([l, a]) => row(l, a)).join("");
+    total = totalBlock("Estimated all in", pr.all_in);
+  }
+  const gratuity = ctype === "weekly" && !pr.day_charter
+    ? `<div class="ni">Not included: a crew gratuity of 10 to 15 percent of the charter fee, customary at the end of the week and entirely at your discretion.</div>`
+    : "";
+  return `<div class="iv-money"><div class="iv-lab">The investment</div><div style="margin-top:2mm">${rows}</div>${total}${yachtExtrasBlock(y)}${gratuity}</div>`;
+}
+
+function ivYacht(y: CombinedYacht, idx: number, d: CombinedProposal): string {
+  const imgs: Images = y.images ?? {};
+  const idx2 = String(idx).padStart(2, "0");
+  const voyage = formatVoyage(y.voyage_line);
+  const spec = cleanSpecLine(y.spec_line);
+  const dateNote = (y.date_note ?? "").toString().trim();
+  const complex = hasPeriodOptions(y) || hasYachtExtras(y);
+  const gpics = [imgs.g1, imgs.g2, imgs.g3].filter(Boolean) as string[];
+  const heroH = complex ? (gpics.length ? 62 : 80) : (gpics.length ? 80 : 104);
+  const hero = imgs.main ? heroPhoto(imgs.main, "", `${heroH}mm`, y.main_aspect) : "";
+  const strip = gpics.length
+    ? `<div class="pstrip" style="grid-template-columns:repeat(${Math.min(3, gpics.length)},1fr);gap:2mm;margin-top:2mm;">${gpics
+        .slice(0, 3).map((g) => `<div class="ps" style="height:${complex ? 22 : 26}mm;background-image:url(${g});"></div>`).join("")}</div>`
+    : "";
+
+  // Left column, budgeted so it never runs into the footer: description and
+  // inside info first, then highlights and toys only while they still fit.
+  const desc = y.description ? trimToSentence(y.description, complex ? 220 : 260) : "";
+  const inside = y.inside_info ? trimToSentence(y.inside_info, 240) : "";
+  const CPL = complex ? 95 : 52; // characters per line: full width vs left column
+  let budget = (complex ? 62 : 100) - (dateNote ? 5 : 0);
+  budget -= ivLinesMm(desc, CPL, 6.1) + (inside ? 6 + ivLinesMm(inside, CPL, 6) : 0);
+  const extras = y.salon_extras ?? {};
+  const hl = (extras.highlights ?? []).map(ivCap).filter((h) => h && h.length <= 60);
+  let hlHtml = "";
+  if (!complex && hl.length) {
+    const take = hl.slice(0, Math.max(0, Math.min(4, Math.floor((budget - 8) / 5.6))));
+    if (take.length >= 2) {
+      hlHtml = `<div class="iv-sect"><div class="iv-lab">Highlights</div><ul class="iv-hl">${take.map((h) => `<li>${e(h)}</li>`).join("")}</ul></div>`;
+      budget -= 8 + take.length * 5.6;
+    }
+  }
+  const toys = (extras.water_toys ?? []).map((t) => ivCap(t).replace(/^\d+\s*x\s*/i, "")).filter((t) => t && t.length <= 40);
+  let toysHtml = "";
+  // A toy already named among the highlights is not said twice.
+  const said = new Set(hlHtml ? hl.map((h) => h.toLowerCase()) : []);
+  const freshToys = toys.filter((t) => !said.has(t.toLowerCase()));
+  if (!complex && freshToys.length) {
+    const line = freshToys.slice(0, 6).join(", ");
+    const need = 8 + ivLinesMm(line, CPL, 5.5);
+    if (need <= budget) toysHtml = `<div class="iv-sect"><div class="iv-lab">On board to play</div><div class="iv-toys">${e(line)}.</div></div>`;
+  }
+  const crewClean = y.crew_line ? trimToSentence(y.crew_line, 170) : "";
+  const crewHtml = crewClean
+    ? `<div class="iv-crew">${e(crewClean)}<em>Crew composition is indicative and remains subject to the owner&#8217;s final confirmation.</em></div>`
+    : "";
+  const left = `
+      ${desc ? `<div class="iv-desc">${e(desc)}</div>` : ""}
+      ${inside ? `<div class="iv-inside"><div class="iv-lab">Inside info</div><p>${e(inside)}</p></div>` : ""}
+      ${hlHtml}${toysHtml}`;
+  const money = ivMoney(y, d);
+  const brochure = hasPeriodOptions(y) ? "" : brochureLink(y.links);
+  const body = complex
+    ? `<div style="margin-top:5mm">${left}</div><div style="margin-top:4mm">${money}</div>${crewHtml}`
+    : `<div class="iv-cols"><div>${left}</div><div>${money}${crewHtml}${brochure}</div></div>`;
+  const typeLine = [y.tier_label ? e(y.tier_label) : "", y.type ? e(y.type) : ""].filter(Boolean)
+    .join(`<span class="iv-dia"></span>`);
+  return `
+<div class="page iv-y"><div class="pad" style="padding:16mm 20mm 26mm;">
+  <div class="iv-num">${idx2}</div>
+  <div class="iv-head">
+    ${typeLine ? `<div class="iv-lab">${typeLine}</div>` : ""}
+    <div class="iv-name" style="font-size:${ivNameSize(y.name)};">${e(y.name.toUpperCase())}</div>
+    ${spec ? `<div class="iv-spec">${e(spec)}</div>` : ""}
+    ${voyage ? `<div class="iv-voy">${e(voyage)}</div>` : ""}
+    ${dateNote ? `<div class="iv-datenote">${e(trimToSentence(dateNote, 140))}</div>` : ""}
+  </div>
+  <div style="margin-top:5mm">${hero}</div>${strip}
+  ${body}
+</div>
+${ivFooter(d, `${e(d.period ?? "")} &nbsp;&#183;&nbsp; ${idx2}`)}
+</div>`;
+}
+
+function ivGoodToKnow(d: CombinedProposal): string {
+  const noMyba = d.no_myba ?? false;
+  const steps = noMyba
+    ? [
+        "Reply with the one or two names that speak to you. A single line is enough.",
+        "Live availability is confirmed with each owner the same day. Nothing is held without your word.",
+        "The charter agreement is issued and your dates are secured.",
+      ]
+    : [
+        "Reply with the one or two names that speak to you. A single line is enough.",
+        "Live availability is confirmed with each owner the same day. Nothing is held without your word.",
+        "The MYBA agreement is issued. 50 percent of the charter fee on signing.",
+        "The balance, with VAT and the APA, 45 days before embarkation.",
+      ];
+  return `
+<div class="page iv-k"><div class="iv-inner">
+  <div class="iv-lab">Before you choose</div>
+  <div class="iv-h2">Good to Know</div>
+  <div class="iv-grid">
+    <div><div class="iv-lab">What is the APA?</div><p>The Advance Provisioning Allowance is a running budget held apart from the charter fee, typically 20 to 40 percent of it. It pays for the week itself: fuel, berthing and port fees, food and drink. The captain keeps a full account, and whatever remains is returned at the end.</p></div>
+    <div><div class="iv-lab">Why VAT differs</div><p>VAT is charged at each yacht's own certified rate, so it can differ from one yacht to the next. The rate is shown in each breakdown.</p></div>
+    <div><div class="iv-lab">Crew gratuity</div><p>Never included in the rate and entirely at your discretion. Where the service has delighted, the custom is 10 to 15 percent of the charter fee, handed to the captain at the close of the week.</p></div>
+    <div><div class="iv-lab">Itineraries</div><p>Every route is a sample. The captain shapes the days around the wind and the group, and the plan is talked through about a week before embarkation.</p></div>
+  </div>
+  <div class="iv-steps">
+    <div class="iv-lab">After the yes</div>
+    <div class="row" style="grid-template-columns:repeat(${steps.length},1fr);">
+      ${steps.map((s, i) => `<div><div class="n">${i + 1}</div><p>${e(s)}</p></div>`).join("")}
+    </div>
+  </div>
+</div>
+<div class="iv-closing"><span class="iv-dia" style="width:2mm;height:2mm;"></span><div class="t" style="margin-top:3mm;">
+  Confidential and proprietary, prepared solely for the named recipient. Indicative only; not a binding contract.<br>
+  All rates and availability are subject to change until confirmed in writing &nbsp;&#183;&nbsp; Prices in EUR, estimates only<br>
+  ${termsLabel(charterType(d))}</div></div>
+${ivFooter(d, e(d.period ?? ""))}
+</div>`;
+}
+
+function renderCombinedIvory(d: CombinedProposal): string {
+  const yachts = d.yachts ?? [];
+  const pages: string[] = [ivCover(d), ...ivNoteAndGlance(d)];
+  yachts.forEach((y, i) => pages.push(ivYacht(y, i + 1, d)));
+  for (const wkPage of customWeekPages(d)) pages.push(wkPage);
+  // Weekly: the paper "Good to know". Other charter types keep their own
+  // type-correct page (owner terms or the type default), dressed in ivory.
+  pages.push(charterType(d) === "weekly" ? ivGoodToKnow(d) : keyInfoPage(d));
+  const anyExtras = yachts.some((y) => hasYachtExtras(y));
+  const anyPeriods = yachts.some((y) => hasPeriodOptions(y));
+  return wrapPages(
+    pages,
+    "Charter Proposal",
+    (anyExtras ? EXTRAS_CSS : "") + (anyPeriods ? PERIODS_CSS : "") + HELM_V2_CSS + IVORY_CSS,
+  );
 }
 
 // ----------------------------------------------------------------- entry
