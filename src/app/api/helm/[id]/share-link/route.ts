@@ -55,9 +55,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
     let message: string;
     if (isAgent) {
-      // George → agent (B2B). The linked PDF is white-labeled; the agent
-      // forwards it as their own to their client.
-      message = `Hello — here is the white-label charter proposal you can forward to your client exactly as is:\n${url}`;
+      // George → agent (B2B). Since 2026-12-07 the PDF FILE goes on WhatsApp,
+      // never a link (a forwarded link would show our domain to their client).
+      message = "Hello, attached is the white-label charter proposal. You can forward it to your client exactly as is.";
     } else {
       const who = surname ? `${title ? title + " " : ""}${surname}` : "there";
       message = `Dear ${who},\n\nHere is your Greek charter proposal:\n${url}\n\nWarmly,\nGeorge`;

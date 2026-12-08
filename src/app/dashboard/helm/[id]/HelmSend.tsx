@@ -152,16 +152,54 @@ export default function HelmSend({
     } catch (e) { setErr((e as Error).message); } finally { setBusy(null); }
   }
 
+  // Travel advisor (George 2026-12-07): WhatsApp carries the PDF FILE itself,
+  // never a link, so nothing the advisor forwards can show our domain. Two
+  // clicks on purpose: the first fetches the PDF (async), the second opens the
+  // share sheet, because browsers only allow sharing inside a fresh click.
+  const [waAgent, setWaAgent] = useState<{ file: File; text: string; whatsapp: string; canShare: boolean; href: string } | null>(null);
+  useEffect(() => () => { if (waAgent) URL.revokeObjectURL(waAgent.href); }, [waAgent]);
+  // A new Generate means a new PDF: drop the prepared file so an old one is never shared.
+  useEffect(() => { setWaAgent(null); }, [initialBody, initialSubject]);
+
   async function shareWhatsApp() {
     setBusy("wa"); setErr(null); setMsg(null);
     try {
       const r = await fetch(`/api/helm/${requestId}/share-link`, { method: "POST" });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || "share-failed");
+      if (isAgent) {
+        const pr = await fetch(`/api/helm/${requestId}/proposal-pdf`, { cache: "no-store" });
+        if (!pr.ok) throw new Error("Could not load the PDF. Press Generate first.");
+        const blob = await pr.blob();
+        const file = new File([blob], "Charter_Proposal.pdf", { type: "application/pdf" });
+        const canShare = typeof navigator !== "undefined" && typeof navigator.canShare === "function" && navigator.canShare({ files: [file] });
+        setWaAgent({ file, text: String(j.message || ""), whatsapp: String(j.whatsapp || ""), canShare, href: URL.createObjectURL(file) });
+        setMsg(canShare
+          ? "PDF ready. Press Send PDF on WhatsApp, then choose WhatsApp and the advisor."
+          : "PDF ready. Download it, open the chat, and attach Charter_Proposal.pdf there.");
+        return;
+      }
       const base = j.whatsapp ? `https://wa.me/${j.whatsapp}` : "https://wa.me/";
       window.open(`${base}?text=${encodeURIComponent(j.message)}`, "_blank");
       setMsg("WhatsApp opened with the proposal link (valid 7 days).");
     } catch (e) { setErr((e as Error).message); } finally { setBusy(null); }
+  }
+
+  async function sendAgentPdf() {
+    if (!waAgent) return;
+    setErr(null);
+    try {
+      await navigator.share({ files: [waAgent.file], text: waAgent.text });
+      setMsg("Shared. Check in WhatsApp that the PDF reached the advisor.");
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") setErr((e as Error).message);
+    }
+  }
+
+  function openAgentChat() {
+    if (!waAgent) return;
+    const base = waAgent.whatsapp ? `https://wa.me/${waAgent.whatsapp}` : "https://wa.me/";
+    window.open(`${base}?text=${encodeURIComponent(waAgent.text)}`, "_blank");
   }
 
   const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "");
@@ -222,9 +260,20 @@ export default function HelmSend({
         <button type="button" onClick={send} disabled={busy !== null || !clientEmail || !body.trim()} style={primaryBtn}>
           {busy === "send" ? "Sending…" : alreadySent ? `Resend to ${clientEmail || "client"}` : `Send to ${clientEmail || "client"}`}
         </button>
-        <button type="button" onClick={shareWhatsApp} disabled={busy !== null} style={ghostBtn} title="Open WhatsApp with a link to this proposal (valid 7 days)">
+        <button type="button" onClick={shareWhatsApp} disabled={busy !== null} style={ghostBtn}
+          title={isAgent ? "Prepare the white-label PDF file to send on WhatsApp (no link)" : "Open WhatsApp with a link to this proposal (valid 7 days)"}>
           {busy === "wa" ? "Preparing…" : "Share on WhatsApp"}
         </button>
+        {isAgent && waAgent && (waAgent.canShare ? (
+          <button type="button" onClick={sendAgentPdf} disabled={busy !== null} style={{ ...ghostBtn, borderColor: "#C9A84C" }}>
+            Send PDF on WhatsApp
+          </button>
+        ) : (
+          <>
+            <a href={waAgent.href} download="Charter_Proposal.pdf" style={{ ...ghostBtn, textDecoration: "none", borderColor: "#C9A84C" }}>Download PDF</a>
+            <button type="button" onClick={openAgentChat} disabled={busy !== null} style={ghostBtn}>Open advisor chat</button>
+          </>
+        ))}
         {alreadySent && (
           <button type="button" onClick={checkReplies} disabled={busy !== null} style={ghostBtn}>
             {busy === "check" ? "Checking…" : "Check replies"}
