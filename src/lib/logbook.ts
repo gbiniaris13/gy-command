@@ -25,6 +25,7 @@
 //   logbook_day_<date>    the full record of one day (who, from where, what)
 //   logbook_gsc           every day Search Console still remembers
 //   logbook_gsc_queries   the last 28 days of queries against the 28 before
+//   logbook_dr            every Domain Rating reading from Ahrefs (10/12/2026)
 //
 // A logbook day is 24 hours from 05:00 UTC (07:00 in Athens in winter,
 // midnight in New York), named by the date it starts: the email's day.
@@ -785,12 +786,20 @@ export async function readDay(date: string): Promise<DaySnapshot | null> {
   return readJson<DaySnapshot>(`day_${date}`);
 }
 
+// The site's Domain Rating (Ahrefs, 0 to 100), one line per time it was
+// read (10/12/2026, George asked for it month by month). Ahrefs keeps the
+// history only on its paid plan, so only readings we actually took are
+// here: added by hand or by the Monday routine, never estimated.
+export type DrReading = { date: string; dr: number; note?: string };
+export type LogbookDr = { readings: DrReading[]; updated_at?: string };
+
 export type LogbookData = {
   index: LogbookIndex | null;
   gsc: LogbookGsc | null;
   queries: LogbookQueries | null;
   seo: LogbookSeo | null;
   latest: DaySnapshot | null;
+  dr?: LogbookDr | null;
 };
 
 // Search Console keeps counting a day for hours after it ends, and the
@@ -810,13 +819,14 @@ export async function loadLogbook(): Promise<LogbookData> {
   } catch (e) {
     console.error("logbook: Google refresh on open failed:", e instanceof Error ? e.message : e);
   }
-  const [index, gsc, queries, seo] = await Promise.all([
+  const [index, gsc, queries, seo, dr] = await Promise.all([
     readJson<LogbookIndex>("index"),
     readJson<LogbookGsc>("gsc"),
     readJson<LogbookQueries>("gsc_queries"),
     readJson<LogbookSeo>("seo"),
+    readJson<LogbookDr>("dr"),
   ]);
   const dates = Object.keys(index?.days || {}).sort();
   const latest = dates.length ? await readDay(dates[dates.length - 1]) : null;
-  return { index, gsc, queries, seo, latest };
+  return { index, gsc, queries, seo, latest, dr };
 }

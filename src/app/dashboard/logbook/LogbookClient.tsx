@@ -33,6 +33,13 @@ const HELM_FIRST_DAY = "2026-05-30";
 // is only compared with the one before it when that one was whole.
 const FIRST_FULL_MONTH = "2026-06-01";
 const FIRST_FULL_GOOGLE_MONTH = "2025-12-01";
+// Ahrefs changed how it works out Domain Rating at the turn of
+// November into December 2026 (it moved the whole web). A reading before
+// this day is not compared with one after it.
+const DR_MODEL_FROM = "2026-12-01";
+// The month table's side padding. globals.css gives every cell 12px, which
+// made the table wider than its card once the DR column joined (10/12/2026).
+const CELL_X = 6;
 
 // ── Formatting ───────────────────────────────────────────────────
 const num = (n: number) => Math.round(n).toLocaleString("el-GR");
@@ -866,6 +873,9 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
     };
     const pct = (now: number | null, before: number | null) => rel(now, before);
 
+    // The month's Domain Rating is its last reading.
+    const drOf = (ym: string) => (data.dr?.readings || []).filter((r) => r.date.startsWith(ym) && Number.isFinite(r.dr)).sort((a, b) => a.date.localeCompare(b.date)).pop() || null;
+
     const set = new Set<string>([...visitorDates, ...gscDates].map((d) => d.slice(0, 7)));
     return [...set].sort().reverse().map((ym) => {
       const first = `${ym}-01`;
@@ -904,6 +914,10 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
       const gBefore = gTo ? google(`${prev}-01`, gTo) : null;
       const vBefore = (k: keyof DayCounts) => (vTo && visitorsComparable ? visitorSum(`${prev}-01`, vTo, k) : null);
 
+      const dr = drOf(ym);
+      const drBefore = drOf(prev);
+      const drComparable = !!dr && !!drBefore && drBefore.date >= DR_MODEL_FROM;
+
       const engaged = visitorSum(first, end, "engaged");
       const yachtViewers = visitorSum(first, end, "yachtViewers");
       const requests = visitorSum(first, end, "requests");
@@ -922,6 +936,7 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
         clicks: g.clicks,
         impressions: g.impressions,
         position: g.position,
+        dr,
         change: {
           people: visitorsComparable && uniqueBefore ? pct(rec ? rec.people : null, uniqueBefore.people) : null,
           us: visitorsComparable && uniqueBefore ? pct(rec ? rec.us : null, uniqueBefore.us) : null,
@@ -933,10 +948,12 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
           impressions: googleComparable && gBefore ? pct(g.impressions, gBefore.impressions) : null,
           // Places gained (a smaller position is higher up), not a percentage.
           position: googleComparable && gBefore && gBefore.position !== null && g.position !== null ? gBefore.position - g.position : null,
+          // Points gained, not a percentage.
+          dr: drComparable && dr && drBefore ? dr.dr - drBefore.dr : null,
         },
       };
     });
-  }, [visitorDates, gscDates, days, gsc, data.index, latest]);
+  }, [visitorDates, gscDates, days, gsc, data.index, data.dr, latest]);
 
   // ── Yachts ──
   const yachtMonths = useMemo(() => Object.keys(data.index?.months || {}).filter((m) => (data.index?.months?.[m]?.yachts || []).length).sort(), [data.index]);
@@ -1182,8 +1199,8 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
           <table className="w-full min-w-[900px] text-sm">
             <thead>
               <tr>
-                {["Μήνας", "Άνθρωποι", "Από ΗΠΑ", "Διάβασαν", "Άνοιξαν σκάφος", "Αιτήματα", "Από AI", "Κλικ Google", "Εμφανίσεις", "Μέση θέση"].map((h, i) => (
-                  <th key={h} className={`px-2 py-2 text-xs font-semibold ${i === 0 ? "text-left" : "text-right"}`} style={{ color: INK2, borderBottom: `1px solid ${RULE}`, textTransform: "none", letterSpacing: "normal", whiteSpace: "nowrap" }}>{h}</th>
+                {["Μήνας", "Άνθρωποι", "Από ΗΠΑ", "Διάβασαν", "Άνοιξαν σκάφος", "Αιτήματα", "Από AI", "Κλικ Google", "Εμφανίσεις", "Μέση θέση", "DR"].map((h, i) => (
+                  <th key={h} className={`px-2 py-2 text-xs font-semibold ${i === 0 ? "text-left" : "text-right"}`} style={{ color: INK2, borderBottom: `1px solid ${RULE}`, textTransform: "none", letterSpacing: "normal", whiteSpace: "nowrap", paddingLeft: CELL_X, paddingRight: CELL_X }}>{h}</th>
                 ))}
               </tr>
             </thead>
@@ -1193,7 +1210,7 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
                 const cell = (val: number | null, show: boolean, move: number | null, opts: { f?: (n: number) => string; places?: boolean } = {}) => {
                   const f = opts.f || num;
                   return (
-                    <td className="px-2 py-3 text-right align-top tabular-nums" style={{ color: show && val !== null ? NAVY : INK3 }}>
+                    <td className="px-2 py-3 text-right align-top tabular-nums" style={{ color: show && val !== null ? NAVY : INK3, paddingLeft: CELL_X, paddingRight: CELL_X }}>
                       <span className={`block text-[15px] ${show && val !== null ? "font-semibold" : ""}`}>{show && val !== null ? f(val) : "·"}</span>
                       {show && val !== null ? <Move move={move} places={opts.places} /> : null}
                     </td>
@@ -1201,9 +1218,11 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
                 };
                 return (
                   <tr key={r.ym} style={{ borderBottom: `1px solid ${GRID}` }}>
-                    <td className="px-2 py-3 align-top" style={{ color: NAVY }}>
+                    {/* 10/12/2026 George: every row the same height, so the
+                        month's notes are no longer written under its name.
+                        They stay on the name, shown when the mouse rests on it. */}
+                    <td className="px-2 py-3 align-top" style={{ color: NAVY, paddingLeft: CELL_X, paddingRight: CELL_X }} title={r.notes.length ? r.notes.join(", ") : undefined}>
                       <span className="block whitespace-nowrap text-[15px] font-semibold">{monthName(r.ym)}</span>
-                      {r.notes.length ? <span className="block text-xs" style={{ color: INK3 }}>{r.notes.join(", ")}</span> : null}
                     </td>
                     {cell(r.people, r.hasVisitors, r.change.people)}
                     {cell(r.us, r.hasVisitors, r.change.us)}
@@ -1214,6 +1233,18 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
                     {cell(r.clicks, r.hasGoogle, r.change.clicks)}
                     {cell(r.impressions, r.hasGoogle, r.change.impressions)}
                     {cell(r.position, r.hasGoogle, r.change.position, { f: pos, places: true })}
+                    <td className="px-2 py-3 text-right align-top tabular-nums" style={{ color: r.dr ? NAVY : INK3, paddingLeft: CELL_X, paddingRight: CELL_X }} title={r.dr?.note || undefined}>
+                      <span className={`block text-[15px] ${r.dr ? "font-semibold" : ""}`}>{r.dr ? num(r.dr.dr) : "·"}</span>
+                      {r.dr ? (
+                        r.change.dr !== null ? (
+                          <span className="mt-0.5 block whitespace-nowrap text-[10px]" style={{ color: Math.abs(r.change.dr) < 0.5 ? "rgba(13,27,42,0.34)" : r.change.dr > 0 ? GOOD_SOFT : BAD_SOFT }}>
+                            {Math.abs(r.change.dr) < 0.5 ? "ίδιο" : `${r.change.dr > 0 ? "▲" : "▼"} ${num(Math.abs(r.change.dr))}`}
+                          </span>
+                        ) : (
+                          <span className="mt-0.5 block whitespace-nowrap text-[10px]" style={{ color: INK3 }}>{dayTiny(r.dr.date)}</span>
+                        )
+                      ) : null}
+                    </td>
                   </tr>
                 );
               })}
@@ -1225,6 +1256,9 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
         </p>
         <p className="mt-2 text-xs leading-relaxed" style={{ color: INK3 }}>
           «Άνθρωποι», «Από ΗΠΑ» και «Από AI» είναι διαφορετικοί άνθρωποι μέσα στον μήνα: όποιος ήρθε δύο μέρες μετράει μία φορά. «Από AI» είναι όσοι ήρθαν από ChatGPT, Perplexity, Copilot, Gemini, Claude και παρόμοια, και είναι το λιγότερο: όποιος ανοίγει το link μέσα από εφαρμογή που δεν αφήνει ίχνος δεν μπορεί να μετρηθεί. Τα αιτήματα είναι όσα έχει το Helm, ένα για κάθε άνθρωπο (ένα email, ένα αίτημα), χωρίς τα δοκιμαστικά, και το Helm άνοιξε στις 30 Μαΐου 2026. Οι υπόλοιπες στήλες είναι άθροισμα των ημερών. Μια τελεία σημαίνει ότι εκείνο τον μήνα δεν υπήρχε ακόμα μέτρηση.
+        </p>
+        <p className="mt-2 text-xs leading-relaxed" style={{ color: INK3 }}>
+          «DR» είναι το Domain Rating του site στο Ahrefs, από 0 έως 100: πόσο δυνατά είναι τα sites που μας δίνουν link. Γράφεται η τελευταία μέτρηση του μήνα και από κάτω η μέρα που έγινε. Το Ahrefs κρατά το ιστορικό μόνο στο πληρωμένο πλάνο, γι’ αυτό υπάρχουν μόνο οι μήνες που το μετρήσαμε εμείς. Στις αρχές Δεκεμβρίου 2026 το Ahrefs άλλαξε τον τρόπο που το υπολογίζει για όλα τα sites, οπότε το 15 του Οκτωβρίου δεν συγκρίνεται με το 12 του Δεκεμβρίου. Από τον Δεκέμβριο και μετά, κάτω από τον αριθμό γράφει πόσες μονάδες ανέβηκε ή έπεσε από τον προηγούμενο μήνα.
         </p>
       </Card>
 
