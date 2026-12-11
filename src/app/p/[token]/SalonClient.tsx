@@ -132,7 +132,22 @@ export default function SalonClient({ view }: { view: SalonView }) {
       fetch(`/p/${view.token}/event`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ t, ...(y ? { y } : {}), ...houseMark() }),
+        body: JSON.stringify({ t, ...(y ? { y } : {}), ...houseMark(), ...trailMeta(view.token) }),
+        keepalive: true,
+      }).catch(() => {});
+    } catch { /* signal only */ }
+  }
+
+  // 2026-12-11 — the step-by-step trail (George: "πάτησε εκεί, έκατσε εκεί
+  // τόση ώρα, άνοιξε την μπροσούρα, μετά ξαναγύρισε εκεί", per session).
+  // Separate from beacon(): these moves feed only the trail, never the old
+  // counters. Fire and forget, like every signal here.
+  function trail(k: string, extra: Record<string, unknown> = {}) {
+    try {
+      fetch(`/p/${view.token}/event`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ t: "trail", k, ...extra, ...houseMark(), ...trailMeta(view.token) }),
         keepalive: true,
       }).catch(() => {});
     } catch { /* signal only */ }
@@ -259,6 +274,84 @@ export default function SalonClient({ view }: { view: SalonView }) {
     };
   }, [flushDwell]);
 
+  // Trail: which page, for how long, how far down; time away from the tab.
+  // Opened in a background tab (Cmd-click from Gmail): nothing counts until
+  // they actually look at it.
+  const trailPage = useRef<{ idx: number | null; since: number; depth: number; hidden: boolean; awaySince: number }>({
+    idx: null, since: Date.now(), depth: 0,
+    hidden: typeof document !== "undefined" && document.visibilityState === "hidden", awaySince: 0,
+  });
+  const pageInfo = (i: number): { p: string; l: string } => {
+    const pg = pages[i];
+    if (!pg) return { p: "page", l: "Page" };
+    if (pg.kind === "yacht") return { p: "yacht", l: view.yachts[pg.idx ?? 0]?.name || "Yacht" };
+    if (pg.kind === "week") return { p: "week", l: view.weeks[pg.idx ?? 0]?.title || `Itinerary ${(pg.idx ?? 0) + 1}` };
+    return { p: pg.kind, l: PAGE_LABEL[pg.kind] || pg.kind };
+  };
+  const trailLeave = () => {
+    const tp = trailPage.current;
+    if (tp.idx === null) return;
+    trail("pl", { ...pageInfo(tp.idx), sec: Math.round((Date.now() - tp.since) / 1000), dp: tp.depth });
+    tp.idx = null;
+  };
+  const trailEnter = (i: number) => {
+    const tp = trailPage.current;
+    tp.idx = i;
+    tp.since = Date.now();
+    tp.depth = 0;
+    trail("pg", pageInfo(i));
+    // A page that fits the screen is seen whole.
+    requestAnimationFrame(() => noteDepth());
+  };
+  // Reading one long page without turning it: a quiet "still here" every
+  // 5 minutes of scrolling, so the session does not end under them (the
+  // report goes 30 minutes after the last thing we hear).
+  const keepAlive = () => {
+    if (!_trailMem || trailPage.current.hidden) return;
+    const quiet = Date.now() - _trailMem.last;
+    // Back after 30 quiet minutes on the same page: that is a new session,
+    // and it starts on this page.
+    if (quiet > TRAIL_GAP_MS) trailEnter(page);
+    else if (quiet > 5 * 60_000) trail("hb");
+  };
+  const noteDepth = () => {
+    const el = pageRef.current;
+    if (!el) return;
+    const pct = el.scrollHeight > 0 ? Math.round(((el.scrollTop + el.clientHeight) / el.scrollHeight) * 100) : 100;
+    if (pct > trailPage.current.depth) trailPage.current.depth = Math.min(100, pct);
+  };
+  useEffect(() => {
+    if (trailPage.current.hidden) return;
+    trailLeave();
+    trailEnter(page);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page]);
+  useEffect(() => {
+    const onVis = () => {
+      const tp = trailPage.current;
+      if (document.visibilityState === "hidden") {
+        if (tp.hidden) return;
+        trailLeave();
+        tp.hidden = true;
+        tp.awaySince = Date.now();
+        trail("away");
+      } else if (tp.hidden) {
+        tp.hidden = false;
+        // awaySince 0: it was opened in the background and is seen now for the first time.
+        if (tp.awaySince) trail("back", { sec: Math.round((Date.now() - tp.awaySince) / 1000) });
+        trailEnter(page);
+      }
+    };
+    const onPageHide = () => { if (!trailPage.current.hidden) trailLeave(); };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("pagehide", onPageHide);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page]);
+
   function markInterest(name: string) {
     if (!interested[name]) beacon("yacht", name);
     setInterested((p) => ({ ...p, [name]: true }));
@@ -349,7 +442,7 @@ export default function SalonClient({ view }: { view: SalonView }) {
             {view.video.kind === "iframe" ? (
               <iframe src={view.video.src} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: 0 }} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen />
             ) : (
-              <video src={view.video.src} controls playsInline style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
+              <video src={view.video.src} controls playsInline onPlay={() => trail("video")} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
             )}
           </div>
         )}
@@ -449,7 +542,9 @@ export default function SalonClient({ view }: { view: SalonView }) {
           </div>
         )}
 
-        <Carousel photos={[y.main, ...y.gallery].filter(Boolean) as string[]} alt={y.name} onZoom={setLightbox} />
+        <Carousel photos={[y.main, ...y.gallery].filter(Boolean) as string[]} alt={y.name}
+          onZoom={(u) => { setLightbox(u); trail("zoom", { y: y.name }); }}
+          onPhoto={(n) => trail("photo", { y: y.name, n })} />
 
         {(y.description || y.insideInfo) && (
           <div style={{ marginTop: 26 }}>
@@ -590,7 +685,7 @@ export default function SalonClient({ view }: { view: SalonView }) {
             <a href={`${WA}${encodeURIComponent(`Hello George, a question about ${y.name}${view.editionName ? ` in ${view.editionName}` : ""}: `)}`}
               target="_blank" rel="noopener noreferrer" style={ghostBtn} onClick={() => beacon("wa", y.name)}>Ask George about her</a>
             {y.brochure && (
-              <a href={y.brochure} target="_blank" rel="noopener noreferrer" style={ghostBtn}>Digital brochure</a>
+              <a href={y.brochure} target="_blank" rel="noopener noreferrer" style={ghostBtn} onClick={() => trail("brochure", { y: y.name })}>Digital brochure</a>
             )}
           </div>
         )}
@@ -1078,7 +1173,7 @@ export default function SalonClient({ view }: { view: SalonView }) {
         key={page}
         className={leaf !== null ? "salon-under" : undefined}
         style={{ height: "100%", overflowY: "auto", WebkitOverflowScrolling: "touch", background: PAPER }}
-        onScroll={(e) => { if (!pageScrolled && e.currentTarget.scrollTop > 48) setPageScrolled(true); }}
+        onScroll={(e) => { if (!pageScrolled && e.currentTarget.scrollTop > 48) setPageScrolled(true); noteDepth(); keepAlive(); }}
         onTouchStart={(e) => { touchX.current = e.touches[0].clientX; }}
         onTouchEnd={(e) => {
           if (touchX.current === null) return;
@@ -1210,11 +1305,15 @@ function WeekChartSvg({ chart }: { chart: WeekChart }) {
   );
 }
 
-function Carousel({ photos, alt, onZoom }: { photos: string[]; alt: string; onZoom: (u: string) => void }) {
+function Carousel({ photos, alt, onZoom, onPhoto }: { photos: string[]; alt: string; onZoom: (u: string) => void; onPhoto?: (n: number) => void }) {
   const [i, setI] = useState(0);
   const tx = useRef<number | null>(null);
   if (!photos.length) return null;
-  const go = (d: number) => setI((p) => (p + d + photos.length) % photos.length);
+  const go = (d: number) => {
+    const n = (i + d + photos.length) % photos.length;
+    setI(n);
+    onPhoto?.(n);
+  };
   const arrow = (side: "left" | "right"): React.CSSProperties => ({
     position: "absolute", top: "50%", [side]: 10, transform: "translateY(-50%)",
     width: 42, height: 42, borderRadius: "50%", border: "none", cursor: "pointer",
@@ -1252,6 +1351,60 @@ function Carousel({ photos, alt, onZoom }: { photos: string[]; alt: string; onZo
     </div>
   );
 }
+
+// 2026-12-11 — the trail's names for the pages, as the client reads them.
+const PAGE_LABEL: Record<string, string> = {
+  cover: "Cover",
+  letter: "Letter",
+  glance: "The selection at a glance",
+  knowhow: "Good to know",
+  after: "After the yes",
+  crew: "Your crew",
+  galley: "From the galley",
+  board: "Before you board",
+  cabin: "Your Cabin",
+  broker: "The broker",
+  house: "The house",
+  closing: "What happens next",
+};
+
+// A session: one reading of the Edition. A new one starts when the link is
+// opened after 30 minutes or more without a move (George, 11/12/2026). Kept
+// in this browser only (localStorage), with a browser id so a second device
+// shows as one. Private mode or blocked storage: one session per page load.
+const TRAIL_GAP_MS = 30 * 60_000;
+let _trailMem: { sid: string; last: number; dev: string } | null = null;
+function trailMeta(token: string): { sid?: string; dev?: string; ns?: 1; ts?: number } {
+  try {
+    const now = Date.now();
+    const rnd = () => Math.random().toString(36).slice(2, 10) + now.toString(36).slice(-4);
+    const key = `gy_ed_${token.slice(0, 24)}`;
+    let dev = "";
+    let sid = "";
+    let last = 0;
+    try {
+      dev = localStorage.getItem("gy_ed_dev") || "";
+      if (!dev) { dev = rnd(); localStorage.setItem("gy_ed_dev", dev); }
+      const j = JSON.parse(localStorage.getItem(key) || "{}") as { sid?: string; last?: number };
+      sid = j.sid || "";
+      last = j.last || 0;
+    } catch {
+      dev = _trailMem?.dev || rnd();
+      sid = _trailMem?.sid || "";
+      last = _trailMem?.last || 0;
+    }
+    let ns = false;
+    if (!sid || now - last > TRAIL_GAP_MS) { sid = rnd(); ns = true; }
+    _trailMem = { sid, last: now, dev };
+    try { localStorage.setItem(key, JSON.stringify({ sid, last: now })); } catch { /* memory only */ }
+    // ts: this browser's clock, so the moves keep their order even when two
+    // beacons reach the server the other way round.
+    return { sid, dev, ts: now, ...(ns ? { ns: 1 as const } : {}) };
+  } catch {
+    return {};
+  }
+}
+
 
 // 2026-11-05: George's own copy of the email links here with ?gs=<sig>.
 // Kept for the whole visit (sessionStorage) and sent with every beacon, so

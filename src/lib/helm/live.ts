@@ -28,6 +28,8 @@ export type SalonSignals = {
   interest: string | null;
   dwellYacht: string | null;
   dwellMin: number | null;
+  /** 2026-12-11: every yacht they spent time on, longest first (seconds). */
+  dwellAll: [string, number][];
   holdYacht: string | null;
   holdAt: string | null;
 };
@@ -46,6 +48,9 @@ export function signalsFromSalon(salon: SalonJson): SalonSignals {
     interest,
     dwellYacht: dwellTop && dwellTop[1] >= 20 ? dwellTop[0] : null,
     dwellMin: dwellTop ? Math.max(1, Math.round(dwellTop[1] / 60)) : null,
+    dwellAll: salon?.dwell
+      ? Object.entries(salon.dwell).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1])
+      : [],
     holdYacht: salon?.hold?.yacht ?? null,
     holdAt: salon?.hold?.at ?? null,
   };

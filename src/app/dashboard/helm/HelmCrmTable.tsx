@@ -45,6 +45,8 @@ export type CrmRow = {
   interest: string | null;
   dwellYacht: string | null;
   dwellMin: number | null;
+  /** 2026-12-11: every yacht with time on her, longest first (seconds). */
+  dwellAll?: [string, number][];
   holdYacht: string | null;
   holdAt: string | null;
   // 2026-11-06: every tracked email to this client, newest first.
@@ -825,7 +827,12 @@ export default function HelmCrmTable({ rows }: { rows: CrmRow[] }) {
                       👀 Opened{r.salonViews > 1 ? ` ${r.salonViews}×` : ""}{r.salonLastAt ? ` · ${fmt(r.salonLastAt)}` : ""}
                     </div>
                   ) : null}
-                  {r.dwellYacht && r.dwellYacht !== r.holdYacht ? (
+                  {/* 2026-12-11, George: every yacht they looked at, not only the longest. */}
+                  {r.dwellAll && r.dwellAll.length > 0 ? (
+                    <div style={{ color: "#64748b", fontSize: 11.5, lineHeight: 1.5 }}>
+                      ⏱ {r.dwellAll.map(([name, s]) => `${name} ${s < 60 ? `${s}s` : `${Math.round(s / 60)} min`}`).join(" · ")}
+                    </div>
+                  ) : r.dwellYacht && r.dwellYacht !== r.holdYacht ? (
                     <div style={{ color: "#64748b", fontSize: 11.5 }}>⏱ Longest on {r.dwellYacht}{r.dwellMin ? ` · ${r.dwellMin} min` : ""}</div>
                   ) : null}
                   {(() => {

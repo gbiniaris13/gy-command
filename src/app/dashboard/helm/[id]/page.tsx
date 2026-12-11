@@ -32,6 +32,7 @@ import { readAiSource } from "@/lib/helm/ai-source";
 import { readYachtInMind } from "@/lib/helm/yacht-in-mind";
 import YachtInMind from "./YachtInMind";
 import VisitPanel from "./VisitPanel";
+import EditionTrailPanel from "./EditionTrailPanel";
 import { readVisit } from "@/lib/helm/visit";
 import { readStory } from "@/lib/helm/visit-db";
 import ClientClock from "./ClientClock";
@@ -362,6 +363,8 @@ export default async function HelmDetailPage({
 
       {/* open signal — did the client follow the shared proposal link? */}
       {r.proposal_pdf_path && <OpenSignal extraction={r.extraction} />}
+      {/* 2026-12-11: what they did inside it, session by session */}
+      <EditionTrailPanel requestId={r.id} extraction={r.extraction} />
 
       <div id="flow-send" />
       {/* send proposal + capture replies (after the PDF is generated) */}

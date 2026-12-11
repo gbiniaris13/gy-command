@@ -10,11 +10,30 @@ import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase-server";
 import { findAndClean, type CleanResult } from "@/lib/sent-copy";
 import { observeCron } from "@/lib/cron-observer";
+import { reportFinishedSessions } from "@/lib/helm/edition-trail";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
+// 2026-12-11: the same 2-minute beat also sends George the Edition report
+// for every reading session that has gone quiet for 30 minutes (one email per
+// session, lib/helm/edition-trail.ts). It runs after the Sent-copy work, in
+// whatever time is left, and can never fail this job.
 async function _impl(req: NextRequest): Promise<Response> {
+  const t0 = Date.now();
+  const res = await _clean(req);
+  if (res.status === 200 && Date.now() - t0 < 40_000) {
+    try {
+      const r = await reportFinishedSessions(t0 + 50_000);
+      if (r.sent || r.failed) console.log("[edition-trail] reports", r);
+    } catch (e) {
+      console.error("[edition-trail] reports failed", e);
+    }
+  }
+  return res;
+}
+
+async function _clean(req: NextRequest): Promise<Response> {
   const auth = req.headers.get("authorization");
   if (process.env.CRON_SECRET && auth !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

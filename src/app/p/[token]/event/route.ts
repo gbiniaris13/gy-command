@@ -19,6 +19,7 @@ import { getRequest, saveExtraction } from "@/lib/helm-admin";
 import { resolveEditionRef } from "@/lib/helm/edition-link";
 import { staffSig } from "@/lib/email-tracking";
 import { ipFrom, isHouseIp, noteHouseIp } from "@/lib/house-ip";
+import { logTrail, TRAIL_ONLY } from "@/lib/helm/edition-trail";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -73,7 +74,7 @@ export async function POST(
   const id = await resolveEditionRef(token || "");
   if (!id) return NextResponse.json({ ok: true }); // never help enumeration
 
-  const body = (await req.json().catch(() => ({}))) as { t?: string; y?: string; s?: unknown; gs?: unknown };
+  const body = (await req.json().catch(() => ({}))) as { t?: string; y?: string; s?: unknown; gs?: unknown; k?: unknown } & Record<string, unknown>;
 
   // 2026-11-05: opened from George's own copy of the email (?gs=, see
   // lib/sent-copy.ts). The house, whatever the browser: record nothing and
@@ -102,6 +103,15 @@ export async function POST(
   // 2026-11-06: nor is anything else on his own network (his iPhone, the
   // Gmail and WhatsApp in-app browsers, Safari). See lib/house-ip.ts.
   if (await isHouseIp(ip)) return NextResponse.json({ ok: true, self: true });
+
+  // 2026-12-11: the step-by-step trail (lib/helm/edition-trail.ts). Moves
+  // only the trail knows (page turns, time away, photos, brochure) are
+  // written there and nowhere else; the counters below never see them.
+  if (body.t === "trail") {
+    const k = String(body.k || "");
+    if (TRAIL_ONLY.has(k)) await logTrail(id, k, body, req.headers, ip);
+    return NextResponse.json({ ok: true });
+  }
 
   try {
     const t = String(body.t || "");
@@ -214,6 +224,11 @@ export async function POST(
         console.error("[salon-event] email failed", e);
       }
     }
+
+    // 2026-12-11: the same signal, also as a step in the trail (dwell is
+    // already there as page time). Last, after the counters and the pings,
+    // so it can never delay them; logTrail never throws.
+    if (t !== "dwell") await logTrail(id, t, body, req.headers, ip);
   } catch (e) {
     console.error("[salon-event]", e);
   }

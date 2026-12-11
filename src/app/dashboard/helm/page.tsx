@@ -99,7 +99,7 @@ export default async function HelmListPage() {
     // Engagement from the Salon (the client actually opened / pressed interest).
     // The single strongest "call this one" signal a broker can have. Shared
     // with the minute poll (lib/helm/live.ts) so both read it the same way.
-    const { salonViews, salonLastAt, interest, dwellYacht, dwellMin, holdYacht, holdAt } = signalsFromSalon(r.salon);
+    const { salonViews, salonLastAt, interest, dwellYacht, dwellMin, dwellAll, holdYacht, holdAt } = signalsFromSalon(r.salon);
     // How long an un-worked request has been sitting (new/drafted only). Lets
     // George see at a glance which leads are going cold (George 2026-07-17).
     const waitingDays = ["new", "drafted"].includes(r.status) && r.created_at
@@ -136,6 +136,7 @@ export default async function HelmListPage() {
       interest,
       dwellYacht,
       dwellMin,
+      dwellAll,
       holdYacht,
       holdAt,
       emails: emailsById[r.id] || [],
