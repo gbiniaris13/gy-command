@@ -78,7 +78,19 @@ async function run(req: Request): Promise<Response> {
     }
   }
   const asked = only ? 1 : 2;
-  return NextResponse.json({ ok: failed === 0, ...out }, { status: failed === asked ? 502 : 200 });
+  // 19/12/2026: a half that failed used to answer 200 with only
+  // "visitors_error" or "google_error" in the body, and the cron log
+  // (src/lib/cron-observer.ts) reads a top-level "error" key or a non-200
+  // status, so it wrote "success". Now any part that failed is named in
+  // "error": the run is logged as failed and the morning health check
+  // sees it. What was stored by the parts that worked is untouched.
+  const errors = Object.entries(out)
+    .filter(([k]) => k.endsWith("_error"))
+    .map(([k, v]) => `${k.replace(/_error$/, "")}: ${String(v)}`);
+  return NextResponse.json(
+    { ok: errors.length === 0, ...(errors.length ? { error: errors.join(" | ") } : {}), ...out },
+    { status: failed === asked ? 502 : 200 },
+  );
 }
 
 export async function GET(req: Request): Promise<Response> {

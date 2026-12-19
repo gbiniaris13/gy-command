@@ -393,20 +393,36 @@ async function checkRecentCronFailures(sb: any): Promise<CheckResult> {
     // The `settings` table only has updated_at, not created_at — using
     // updated_at as the recency filter (these rows are upserted once
     // and never re-touched, so updated_at == row birth time in practice).
+    // 19/12/2026: this used to read "the first 500 rows" of the day, in
+    // no order. A day writes about 1,100 (two crons run every 2 and 5
+    // minutes), so a failure could sit outside the 500 and the line said
+    // "all green". Now the day's runs are counted, and only the ones that
+    // did not end in success or skipped are read. cron-observer.ts stores
+    // the value with JSON.stringify, so the text is exactly
+    // "outcome":"success".
+    const { count: total, error: countError } = await sb
+      .from("settings")
+      .select("key", { count: "exact", head: true })
+      .like("key", "cron_end_%")
+      .gte("updated_at", cutoff);
+    if (countError) return warn("Cron health (24h)", countError.message);
     const { data, error } = await sb
       .from("settings")
       .select("key, value")
       .like("key", "cron_end_%")
       .gte("updated_at", cutoff)
+      .not("value", "like", '%"outcome":"success"%')
+      .not("value", "like", '%"outcome":"skipped"%')
+      .order("updated_at", { ascending: false })
       .limit(500);
     const ms = Date.now() - start;
     if (error) return warn("Cron health (24h)", error.message);
-    if (!data || data.length === 0) {
+    if (!total) {
       return ok("Cron health (24h)", ms, "no records — observer may be off or quiet day");
     }
     let failed = 0;
     const failedJobs = new Map<string, string>(); // name → most-recent detail
-    for (const row of data) {
+    for (const row of data || []) {
       try {
         const v = typeof row.value === "string" ? JSON.parse(row.value) : row.value;
         if (v?.outcome && v.outcome !== "success" && v.outcome !== "skipped") {
@@ -415,14 +431,15 @@ async function checkRecentCronFailures(sb: any): Promise<CheckResult> {
           // Previous code looked up the wrong key so the failure list
           // was always empty in the digest.
           const jobName = String(v.name ?? v.cron_id ?? "unknown");
-          failedJobs.set(jobName, String(v.detail ?? v.outcome ?? ""));
+          // Newest first: keep the first detail seen for each job.
+          if (!failedJobs.has(jobName)) failedJobs.set(jobName, String(v.detail ?? v.outcome ?? ""));
         }
       } catch {
         // skip malformed
       }
     }
     if (failed === 0) {
-      return ok("Cron health (24h)", ms, `${data.length} runs, all green`);
+      return ok("Cron health (24h)", ms, `${total} runs, all green`);
     }
     const list = [...failedJobs.entries()]
       .slice(0, 4)

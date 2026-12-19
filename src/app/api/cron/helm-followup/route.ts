@@ -16,6 +16,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase-server";
 import { captureReplies } from "@/lib/helm/replies";
+import { observeCron } from "@/lib/cron-observer";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -25,7 +26,15 @@ export async function GET(req: NextRequest) {
   if (process.env.CRON_SECRET && auth !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  return observeCron("helm-followup", run);
+}
 
+// 19/12/2026: every run is now written to the cron log (cron-observer),
+// after the key check, so the morning health check sees a failure here.
+// A request whose reply check fails is counted. If every one of them
+// fails (the Gmail connection is down, say), the run is logged as failed
+// instead of "ok".
+async function run(): Promise<Response> {
   const db = createServiceClient();
   const { data: rows, error } = await db
     .from("helm_requests")
@@ -35,14 +44,25 @@ export async function GET(req: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
   let replies = 0;
+  let failed = 0;
   for (const r of (rows || []) as { id: string }[]) {
     try {
       const cap = await captureReplies(r.id);
       if (cap.newReplies > 0) replies++;
     } catch (e) {
+      failed++;
       console.error("[helm-followup] captureReplies failed", r.id, e);
     }
   }
 
-  return NextResponse.json({ ok: true, scanned: rows?.length || 0, replies, drafts: 0 });
+  const scanned = rows?.length || 0;
+  const allFailed = scanned > 0 && failed === scanned;
+  return NextResponse.json({
+    ok: !allFailed,
+    ...(allFailed ? { error: `reply check failed on all ${scanned} sent requests` } : {}),
+    scanned,
+    replies,
+    failed,
+    drafts: 0,
+  });
 }

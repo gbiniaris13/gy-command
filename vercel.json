@@ -9,10 +9,6 @@
       "schedule": "25 5 * * *"
     },
     {
-      "path": "/api/cron/idle-leads",
-      "schedule": "0 7 * * *"
-    },
-    {
       "path": "/api/cron/helm-replan",
       "schedule": "20 * * * *"
     },
@@ -49,16 +45,8 @@
       "schedule": "30 5 * * *"
     },
     {
-      "path": "/api/cron/competitor-scan",
-      "schedule": "0 10 * * 0"
-    },
-    {
       "path": "/api/cron/gmail-poll-replies",
       "schedule": "*/5 * * * *"
-    },
-    {
-      "path": "/api/cron/pinterest-publish",
-      "schedule": "0 11 * * *"
     },
     {
       "path": "/api/cron/cockpit-briefing",
@@ -153,16 +141,8 @@
       "schedule": "0 8 1 * *"
     },
     {
-      "path": "/api/cron/instagram-weekly-ops-report",
-      "schedule": "0 7 * * 4"
-    },
-    {
       "path": "/api/cron/facebook-mirror",
       "schedule": "45 16 * * *"
-    },
-    {
-      "path": "/api/cron/tiktok-mirror",
-      "schedule": "50 16 * * 1-5"
     },
     {
       "path": "/api/cron/tracking-digest",

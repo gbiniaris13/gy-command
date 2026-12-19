@@ -15,6 +15,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sendHelmEmail } from "@/lib/helm/gmail-send";
 import { getSetting, setSetting } from "@/lib/google-api";
+import { observeCron } from "@/lib/cron-observer";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -47,7 +48,12 @@ export async function GET(req: NextRequest) {
   if (process.env.CRON_SECRET && auth !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  return observeCron("backlink-pitch", () => run(req));
+}
 
+// 19/12/2026: every run is now written to the cron log (cron-observer),
+// after the key check, so the morning health check sees a failure here.
+async function run(req: NextRequest): Promise<Response> {
   // Weekday etiquette: journalists' inboxes on Saturday get us marked
   // as noise. The Vercel schedule is already 1-5, this guards manual runs.
   const day = new Date().getUTCDay();

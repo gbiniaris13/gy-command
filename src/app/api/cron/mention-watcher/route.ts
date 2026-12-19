@@ -11,6 +11,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { getSetting, setSetting } from "@/lib/google-api";
+import { observeCron } from "@/lib/cron-observer";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -33,6 +34,12 @@ export async function GET(req: NextRequest) {
   if (process.env.CRON_SECRET && auth !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  return observeCron("mention-watcher", run);
+}
+
+// 19/12/2026: every run is now written to the cron log (cron-observer),
+// after the key check, so the morning health check sees a failure here.
+async function run(): Promise<Response> {
   const apiKey = process.env.AI_API_KEY;
   if (!apiKey) return NextResponse.json({ ok: false, error: "AI_API_KEY missing" }, { status: 500 });
 

@@ -973,6 +973,13 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
 
   const queries = data.queries?.rows || [];
   const updated = data.index?.updated_at ? new Date(data.index.updated_at) : null;
+  // 19/12/2026: the line below shows when the visitors were last read. The
+  // Google numbers have their own clock, and if their key dies the date
+  // above would still look fresh. So when they are more than 30 hours
+  // behind the visitors (a missed morning run and no successful refresh on
+  // opening the page), the header says so.
+  const googleUpdated = data.gsc?.updated_at ? new Date(data.gsc.updated_at) : null;
+  const googleStale = !!updated && !!googleUpdated && updated.getTime() - googleUpdated.getTime() > 30 * 60 * 60 * 1000;
 
   return (
     <div lang="el" className="mx-auto max-w-5xl space-y-6 p-4 sm:p-6 lg:p-8">
@@ -986,6 +993,11 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
         {updated ? (
           <p className="text-xs" style={{ color: INK3 }}>
             Τελευταία ανανέωση: {updated.toLocaleDateString("el-GR", { day: "numeric", month: "long", timeZone: "Europe/Athens" })}, {clock(updated.getTime(), "Europe/Athens")}
+            {googleStale && googleUpdated ? (
+              <span className="mt-0.5 block font-medium" style={{ color: "#B45309" }}>
+                Τα νούμερα της Google δεν ανανεώθηκαν από {googleUpdated.toLocaleDateString("el-GR", { day: "numeric", month: "long", timeZone: "Europe/Athens" })}, {clock(googleUpdated.getTime(), "Europe/Athens")}
+              </span>
+            ) : null}
           </p>
         ) : null}
       </header>

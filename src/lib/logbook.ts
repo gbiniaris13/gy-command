@@ -169,6 +169,25 @@ async function readJson<T>(name: string): Promise<T | null> {
   }
 }
 
+// 19/12/2026. The refreshes below read what is stored, add to it and
+// write it back. readJson answers null both for "nothing stored yet" and
+// for "the database did not answer", so one bad read would have rebuilt
+// the index from empty and written that over the whole history (and the
+// AI panel inside "seo" is not rebuilt from anywhere). This one stops
+// instead: a failed read, or a stored value that cannot be parsed, throws,
+// the refresh fails for that run and nothing is written over.
+async function readJsonForUpdate<T>(name: string): Promise<T | null> {
+  const sb = createServiceClient();
+  const { data, error } = await sb.from("settings").select("value").eq("key", key(name)).maybeSingle();
+  if (error) throw new Error(`settings read failed (${name}): ${error.message}`);
+  if (!data?.value) return null;
+  try {
+    return JSON.parse(data.value as string) as T;
+  } catch {
+    throw new Error(`stored ${name} cannot be read, not writing over it`);
+  }
+}
+
 async function writeJson(rows: { name: string; value: unknown }[]): Promise<void> {
   if (!rows.length) return;
   const sb = createServiceClient();
@@ -367,7 +386,7 @@ export async function refreshVisitors(opts: { backfill?: boolean; months?: strin
     }
   }
 
-  const index: LogbookIndex = (await readJson<LogbookIndex>("index")) || { updated_at: "", days: {}, months: {} };
+  const index: LogbookIndex = (await readJsonForUpdate<LogbookIndex>("index")) || { updated_at: "", days: {}, months: {} };
   let stored = 0;
   let last: string | null = null;
   for (const ym of months) {
@@ -428,7 +447,7 @@ export async function refreshVisitors(opts: { backfill?: boolean; months?: strin
 // database, so every stored day is checked against it on each run (one
 // query) and only the days that changed are rewritten.
 export async function syncRequests(): Promise<{ checked: number; changed: string[] }> {
-  const index = await readJson<LogbookIndex>("index");
+  const index = await readJsonForUpdate<LogbookIndex>("index");
   const dates = Object.keys(index?.days || {}).sort();
   if (!index || !dates.length) return { checked: 0, changed: [] };
   const from = dayStartMs(dates[0]);
@@ -500,7 +519,7 @@ export async function refreshGoogle(): Promise<{ days: number; last: string | nu
   const usBy = new Map(us.map((r) => [r.keys[0], r]));
   // Keep what was stored before: once Search Console forgets a day (16
   // months on), the logbook still has it.
-  const prev = await readJson<LogbookGsc>("gsc");
+  const prev = await readJsonForUpdate<LogbookGsc>("gsc");
   const days: Record<string, GscDay> = { ...(prev?.days || {}) };
   // Search Console also returns the day still in progress. A half day
   // next to whole ones reads as a collapse, so it waits until its
@@ -671,12 +690,12 @@ async function rawSetting(k: string): Promise<string | null> {
 
 export async function refreshSeo(opts: { backfill?: boolean } = {}): Promise<{ months: number; computed: string[] }> {
   const token = await getAccessToken();
-  const gsc = await readJson<LogbookGsc>("gsc");
+  const gsc = await readJsonForUpdate<LogbookGsc>("gsc");
   const dates = Object.keys(gsc?.days || {}).sort();
   if (!dates.length) throw new Error("no Search Console days stored yet");
   const first = dates[0];
   const last = dates[dates.length - 1];
-  const stored = await readJson<LogbookSeo>("seo");
+  const stored = await readJsonForUpdate<LogbookSeo>("seo");
   const seo: LogbookSeo = {
     updated_at: new Date().toISOString(),
     months: { ...(stored?.months || {}) },
