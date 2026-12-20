@@ -26,6 +26,8 @@
 //   logbook_gsc           every day Search Console still remembers
 //   logbook_gsc_queries   the last 28 days of queries against the 28 before
 //   logbook_dr            every Domain Rating reading from Ahrefs (10/12/2026)
+//   logbook_us_page1      every reading of how many of the tracked US
+//                         phrases are on Google's first page (20/12/2026)
 //
 // A logbook day is 24 hours from 05:00 UTC (07:00 in Athens in winter,
 // midnight in New York), named by the date it starts: the email's day.
@@ -812,6 +814,14 @@ export async function readDay(date: string): Promise<DaySnapshot | null> {
 export type DrReading = { date: string; dr: number; note?: string };
 export type LogbookDr = { readings: DrReading[]; updated_at?: string };
 
+// How many of the phrases tracked in Ahrefs Rank Tracker (Google, United
+// States, desktop) are in the first ten results: George asked for it on
+// 20/12/2026 so the Logbook shows where we stand for the Americans. One
+// line per time it was read, never estimated. `total` is how many phrases
+// were tracked that day; two readings are compared only when it is the same.
+export type UsPage1Reading = { date: string; page1: number; total: number; note?: string };
+export type LogbookUsPage1 = { readings: UsPage1Reading[]; updated_at?: string };
+
 export type LogbookData = {
   index: LogbookIndex | null;
   gsc: LogbookGsc | null;
@@ -819,6 +829,7 @@ export type LogbookData = {
   seo: LogbookSeo | null;
   latest: DaySnapshot | null;
   dr?: LogbookDr | null;
+  usPage1?: LogbookUsPage1 | null;
 };
 
 // Search Console keeps counting a day for hours after it ends, and the
@@ -838,14 +849,15 @@ export async function loadLogbook(): Promise<LogbookData> {
   } catch (e) {
     console.error("logbook: Google refresh on open failed:", e instanceof Error ? e.message : e);
   }
-  const [index, gsc, queries, seo, dr] = await Promise.all([
+  const [index, gsc, queries, seo, dr, usPage1] = await Promise.all([
     readJson<LogbookIndex>("index"),
     readJson<LogbookGsc>("gsc"),
     readJson<LogbookQueries>("gsc_queries"),
     readJson<LogbookSeo>("seo"),
     readJson<LogbookDr>("dr"),
+    readJson<LogbookUsPage1>("us_page1"),
   ]);
   const dates = Object.keys(index?.days || {}).sort();
   const latest = dates.length ? await readDay(dates[dates.length - 1]) : null;
-  return { index, gsc, queries, seo, latest, dr };
+  return { index, gsc, queries, seo, latest, dr, usPage1 };
 }

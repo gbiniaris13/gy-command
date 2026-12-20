@@ -875,6 +875,8 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
 
     // The month's Domain Rating is its last reading.
     const drOf = (ym: string) => (data.dr?.readings || []).filter((r) => r.date.startsWith(ym) && Number.isFinite(r.dr)).sort((a, b) => a.date.localeCompare(b.date)).pop() || null;
+    // The same for the US first page (20/12/2026): the month's last reading.
+    const usPage1Of = (ym: string) => (data.usPage1?.readings || []).filter((r) => r.date.startsWith(ym) && Number.isFinite(r.page1) && Number.isFinite(r.total) && r.total > 0).sort((a, b) => a.date.localeCompare(b.date)).pop() || null;
 
     const set = new Set<string>([...visitorDates, ...gscDates].map((d) => d.slice(0, 7)));
     return [...set].sort().reverse().map((ym) => {
@@ -917,6 +919,10 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
       const dr = drOf(ym);
       const drBefore = drOf(prev);
       const drComparable = !!dr && !!drBefore && drBefore.date >= DR_MODEL_FROM;
+      const usPage1 = usPage1Of(ym);
+      const usPage1Before = usPage1Of(prev);
+      // Only when the same number of phrases was tracked both times.
+      const usPage1Comparable = !!usPage1 && !!usPage1Before && usPage1Before.total === usPage1.total;
 
       const engaged = visitorSum(first, end, "engaged");
       const yachtViewers = visitorSum(first, end, "yachtViewers");
@@ -937,6 +943,7 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
         impressions: g.impressions,
         position: g.position,
         dr,
+        usPage1,
         change: {
           people: visitorsComparable && uniqueBefore ? pct(rec ? rec.people : null, uniqueBefore.people) : null,
           us: visitorsComparable && uniqueBefore ? pct(rec ? rec.us : null, uniqueBefore.us) : null,
@@ -950,10 +957,12 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
           position: googleComparable && gBefore && gBefore.position !== null && g.position !== null ? gBefore.position - g.position : null,
           // Points gained, not a percentage.
           dr: drComparable && dr && drBefore ? dr.dr - drBefore.dr : null,
+          // Phrases gained or lost, not a percentage.
+          usPage1: usPage1Comparable && usPage1 && usPage1Before ? usPage1.page1 - usPage1Before.page1 : null,
         },
       };
     });
-  }, [visitorDates, gscDates, days, gsc, data.index, data.dr, latest]);
+  }, [visitorDates, gscDates, days, gsc, data.index, data.dr, data.usPage1, latest]);
 
   // ── Yachts ──
   const yachtMonths = useMemo(() => Object.keys(data.index?.months || {}).filter((m) => (data.index?.months?.[m]?.yachts || []).length).sort(), [data.index]);
@@ -1211,8 +1220,12 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
           <table className="w-full min-w-[900px] text-sm">
             <thead>
               <tr>
-                {["Μήνας", "Άνθρωποι", "Από ΗΠΑ", "Διάβασαν", "Άνοιξαν σκάφος", "Αιτήματα", "Από AI", "Κλικ Google", "Εμφανίσεις", "Μέση θέση", "DR"].map((h, i) => (
-                  <th key={h} className={`px-2 py-2 text-xs font-semibold ${i === 0 ? "text-left" : "text-right"}`} style={{ color: INK2, borderBottom: `1px solid ${RULE}`, textTransform: "none", letterSpacing: "normal", whiteSpace: "nowrap", paddingLeft: CELL_X, paddingRight: CELL_X }}>{h}</th>
+                {["Μήνας", "Άνθρωποι", "Από ΗΠΑ", "Διάβασαν", "Άνοιξαν σκάφος", "Αιτήματα", "Από AI", "Κλικ Google", "Εμφανίσεις", "Μέση θέση", "DR", "ΗΠΑ 1η σελίδα"].map((h, i) => (
+                  <th key={h} className={`px-2 py-2 text-xs font-semibold ${i === 0 ? "text-left" : "text-right"}`} style={{ color: INK2, borderBottom: `1px solid ${RULE}`, textTransform: "none", letterSpacing: "normal", whiteSpace: "nowrap", paddingLeft: CELL_X, paddingRight: CELL_X, verticalAlign: "bottom" }}>
+                    {/* 20/12/2026: the newest header sits on two lines so the
+                        table still fits its card without a side scroll. */}
+                    {h === "ΗΠΑ 1η σελίδα" ? (<>ΗΠΑ<br />1η σελίδα</>) : h}
+                  </th>
                 ))}
               </tr>
             </thead>
@@ -1257,6 +1270,25 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
                         )
                       ) : null}
                     </td>
+                    <td className="px-2 py-3 text-right align-top tabular-nums" style={{ color: r.usPage1 ? NAVY : INK3, paddingLeft: CELL_X, paddingRight: CELL_X }} title={r.usPage1 ? `${r.usPage1.page1} από ${r.usPage1.total} φράσεις στην 1η σελίδα της Google στις ΗΠΑ, μέτρηση ${dayTiny(r.usPage1.date)}${r.usPage1.note ? `, ${r.usPage1.note}` : ""}` : undefined}>
+                      <span className={`block whitespace-nowrap text-[15px] ${r.usPage1 ? "font-semibold" : ""}`}>
+                        {r.usPage1 ? (
+                          <>
+                            {num(r.usPage1.page1)}
+                            <span className="text-[11px] font-normal" style={{ color: INK3 }}>/{num(r.usPage1.total)}</span>
+                          </>
+                        ) : "·"}
+                      </span>
+                      {r.usPage1 ? (
+                        r.change.usPage1 !== null ? (
+                          <span className="mt-0.5 block whitespace-nowrap text-[10px]" style={{ color: r.change.usPage1 === 0 ? "rgba(13,27,42,0.34)" : r.change.usPage1 > 0 ? GOOD_SOFT : BAD_SOFT }}>
+                            {r.change.usPage1 === 0 ? "ίδιο" : `${r.change.usPage1 > 0 ? "▲" : "▼"} ${num(Math.abs(r.change.usPage1))}`}
+                          </span>
+                        ) : (
+                          <span className="mt-0.5 block whitespace-nowrap text-[10px]" style={{ color: INK3 }}>{dayTiny(r.usPage1.date)}</span>
+                        )
+                      ) : null}
+                    </td>
                   </tr>
                 );
               })}
@@ -1271,6 +1303,9 @@ function Logbook({ data, latest, clean }: { data: LogbookData; latest: string; c
         </p>
         <p className="mt-2 text-xs leading-relaxed" style={{ color: INK3 }}>
           «DR» είναι το Domain Rating του site στο Ahrefs, από 0 έως 100: πόσο δυνατά είναι τα sites που μας δίνουν link. Γράφεται η τελευταία μέτρηση του μήνα και από κάτω η μέρα που έγινε. Το Ahrefs κρατά το ιστορικό μόνο στο πληρωμένο πλάνο, γι’ αυτό υπάρχουν μόνο οι μήνες που το μετρήσαμε εμείς. Στις αρχές Δεκεμβρίου 2026 το Ahrefs άλλαξε τον τρόπο που το υπολογίζει για όλα τα sites, οπότε το 15 του Οκτωβρίου δεν συγκρίνεται με το 12 του Δεκεμβρίου. Από τον Δεκέμβριο και μετά, κάτω από τον αριθμό γράφει πόσες μονάδες ανέβηκε ή έπεσε από τον προηγούμενο μήνα.
+        </p>
+        <p className="mt-2 text-xs leading-relaxed" style={{ color: INK3 }}>
+          «ΗΠΑ 1η σελίδα» είναι πόσες από τις φράσεις που παρακολουθούμε στο Ahrefs (Google ΗΠΑ, υπολογιστής) είναι στα 10 πρώτα αποτελέσματα, π.χ. 20/50 σημαίνει 20 από τις 50. Μετριέται κάθε Δευτέρα και γράφεται η τελευταία μέτρηση του μήνα. Από κάτω γράφει πόσες φράσεις κερδίσαμε ή χάσαμε από τον προηγούμενο μήνα, και μόνο αν παρακολουθούσαμε τον ίδιο αριθμό φράσεων· αλλιώς γράφει τη μέρα της μέτρησης. Η πρώτη μέτρηση είναι της 20ής Δεκεμβρίου 2026, οπότε οι παλιότεροι μήνες έχουν τελεία.
         </p>
       </Card>
 
