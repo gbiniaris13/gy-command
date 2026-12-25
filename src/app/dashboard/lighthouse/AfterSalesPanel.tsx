@@ -106,7 +106,7 @@ export default function AfterSalesPanel({ departures = [], noCountry = 0, onPeop
   const today = useMemo(() => todayAll.filter((t) => !netToday.includes(t)), [todayAll, netToday]);
 
   // The year ahead, in order: messages, departures, and the lost waves as one
-  // row per day (seventy notes on 12 January read as one line, not seventy).
+  // row per day (seventy notes on 25 January read as one line, not seventy).
   const ahead = useMemo(() => {
     if (!cal) return [];
     const evs = [];

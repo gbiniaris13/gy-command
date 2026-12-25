@@ -507,12 +507,13 @@ export function networkTouches(c: Charter, years: number[]): Raw[] {
 
 export const LOST_START = "2026-11-26";
 
-/** The next window on or after a day: 12-31 January, or 15 September to 15 October. */
+/** The next window on or after a day: 25 January to 10 February (George, 25/12/2026:
+ *  "τέλη Ιανουαρίου", away from the New Year card), or 15 September to 15 October. */
 function nextWindow(from: string): { start: string; end: string; kind: "jan" | "sep" } {
   const y = Number(from.slice(0, 4));
   const cands = [
-    { start: `${y}-01-12`, end: `${y}-01-31`, kind: "jan" as const }, { start: `${y}-09-15`, end: `${y}-10-15`, kind: "sep" as const },
-    { start: `${y + 1}-01-12`, end: `${y + 1}-01-31`, kind: "jan" as const }, { start: `${y + 1}-09-15`, end: `${y + 1}-10-15`, kind: "sep" as const },
+    { start: `${y}-01-25`, end: `${y}-02-10`, kind: "jan" as const }, { start: `${y}-09-15`, end: `${y}-10-15`, kind: "sep" as const },
+    { start: `${y + 1}-01-25`, end: `${y + 1}-02-10`, kind: "jan" as const }, { start: `${y + 1}-09-15`, end: `${y + 1}-10-15`, kind: "sep" as const },
   ];
   return cands.find((w) => w.start >= from)!;
 }
