@@ -32,6 +32,10 @@ type Pitch = {
 };
 
 const QUEUE_KEY = "backlink_pitch_queue";
+// George 2026-12-25: "δεν στέλνουμε cold mails". Retired: off the schedule,
+// and a direct call sends nothing.
+const COLD_EMAIL_RETIRED: boolean = true;
+
 const EMPTY_FLAG = "backlink_queue_empty_notified";
 
 async function ping(text: string) {
@@ -54,6 +58,7 @@ export async function GET(req: NextRequest) {
 // 19/12/2026: every run is now written to the cron log (cron-observer),
 // after the key check, so the morning health check sees a failure here.
 async function run(req: NextRequest): Promise<Response> {
+  if (COLD_EMAIL_RETIRED) return NextResponse.json({ skipped: "cold email retired 2026-12-25" });
   // Weekday etiquette: journalists' inboxes on Saturday get us marked
   // as noise. The Vercel schedule is already 1-5, this guards manual runs.
   const day = new Date().getUTCDay();

@@ -26,7 +26,6 @@ const RADAR = "command.georgeyachts.com -> Brand Radar";
 const ENGINES = [
   { cron: "lighthouse-daily", label: "The Lighthouse (ευχές ημέρας)", days: [0, 1, 2, 3, 4, 5, 6], where: `command.georgeyachts.com -> The Lighthouse` },
   { cron: "serp-snapshot", label: "SERP tracker (θέσεις + αντίπαλοι, ΗΠΑ)", days: [1, 2, 3, 4, 5], where: `${RADAR} -> Google -> LIVE SERP` },
-  { cron: "backlink-send", label: "Backlink pitch (cloud αποστολέας)", days: [1, 2, 3, 4, 5], where: "Gmail -> Απεσταλμένα" },
   { cron: "llm-mentions-weekly", label: "LLM Mentions (ποιον παραθέτουν τα AI)", days: [0], where: `${RADAR} -> Mentions` },
   { cron: "backlink-gap-weekly", label: "Backlink gap (στόχοι συνδέσμων)", days: [1], where: `${RADAR} -> Authority` },
   { cron: "web-mentions-weekly", label: "Web mentions (ποιος μας γράφει)", days: [3], where: `${RADAR} -> Authority` },
@@ -152,22 +151,6 @@ async function engineReport(cron, now) {
         lines.push(`  #${r.position}${delta} «${r.query}», μπροστά μας: ${(r.above || []).slice(0, 2).join(", ") || "κανείς"}`);
       }
       return { at: s.generated_at, lines };
-    }
-    if (cron === "backlink-send") {
-      const q = JSON.parse((await getSetting("backlink_pitch_queue")) || "[]");
-      const sent = q
-        .filter((i) => i.status === "sent" && i.sent_at)
-        .sort((a, b) => (a.sent_at < b.sent_at ? 1 : -1));
-      const last = sent[0];
-      const ready = q.filter((i) => i.status === "ready").length;
-      const week = sent.filter((i) => now - new Date(i.sent_at).getTime() < 7 * 86400000).length;
-      const lines = last
-        ? [
-            `τελευταίο pitch στο ${last.to} («${String(last.subject).slice(0, 55)}»)`,
-            `  ${week} αποστολές το 7ήμερο, ${ready} έτοιμα στη θήκη, ${q.filter((i) => i.status === "held").length} στην ουρά`,
-          ]
-        : ["καμία αποστολή καταγεγραμμένη"];
-      return { at: last?.sent_at ?? null, lines };
     }
     if (cron === "llm-mentions-weekly") {
       const s = JSON.parse((await getSetting("llm_mentions_latest")) || "null");

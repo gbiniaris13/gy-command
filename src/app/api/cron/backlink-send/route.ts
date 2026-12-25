@@ -29,6 +29,10 @@ export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
 const QUEUE_KEY = "backlink_pitch_queue";
+// George 2026-12-25: "δεν στέλνουμε cold mails". Retired: off the schedule,
+// and a direct call sends nothing.
+const COLD_EMAIL_RETIRED: boolean = true;
+
 const DRY_FLAG = "backlink_ready_empty_notified";
 const GEORGE = "george@georgeyachts.com";
 
@@ -64,6 +68,7 @@ async function send(to: string, subject: string, body: string) {
 }
 
 async function handler(): Promise<Response> {
+  if (COLD_EMAIL_RETIRED) return NextResponse.json({ skipped: "cold email retired 2026-12-25" });
   const now = new Date();
   const athens = new Date(now.toLocaleString("en-US", { timeZone: "Europe/Athens" }));
   const day = athens.getDay();

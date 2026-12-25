@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase-server";
 import { sendTelegram } from "@/lib/telegram";
 import { observeCron } from "@/lib/cron-observer";
 
@@ -32,7 +31,7 @@ async function checkDnsRecord(
 
 /**
  * Weekly cron (Sundays 08:00 UTC): email deliverability monitor.
- * Checks SPF, DKIM, DMARC records and outreach bounce rate.
+ * Checks SPF, DKIM, DMARC records.
  */
 async function _observedImpl(request: NextRequest): Promise<Response> {
   const authHeader = request.headers.get("authorization");
@@ -44,7 +43,6 @@ async function _observedImpl(request: NextRequest): Promise<Response> {
 
   try {
     const domain = "georgeyachts.com";
-    const supabase = createServiceClient();
 
     // DNS checks in parallel
     const [hasSPF, hasDKIM, hasDMARC] = await Promise.all([
@@ -59,21 +57,6 @@ async function _observedImpl(request: NextRequest): Promise<Response> {
       checkDnsRecord(`_dmarc.${domain}`, "v=DMARC1"),
     ]);
 
-    // Bounce rate from outreach bot contacts
-    const { count: totalOutreach } = await supabase
-      .from("contacts")
-      .select("id", { count: "exact", head: true })
-      .eq("source", "outreach_bot");
-
-    const { count: errorOutreach } = await supabase
-      .from("activities")
-      .select("id", { count: "exact", head: true })
-      .eq("type", "email_bounce");
-
-    const total = totalOutreach ?? 0;
-    const errors = errorOutreach ?? 0;
-    const bounceRate = total > 0 ? ((errors / total) * 100).toFixed(1) : "0.0";
-
     const spfIcon = hasSPF ? "\u2705" : "\u274C";
     const dkimIcon = hasDKIM ? "\u2705" : "\u274C";
     const dmarcIcon = hasDMARC ? "\u2705" : "\u274C";
@@ -84,7 +67,6 @@ async function _observedImpl(request: NextRequest): Promise<Response> {
       `SPF: ${spfIcon}`,
       `DKIM: ${dkimIcon}`,
       `DMARC: ${dmarcIcon}`,
-      `Bounce rate: ${bounceRate}% (${errors} errors / ${total} total outreach)`,
     ].join("\n");
 
     await sendTelegram(report);
@@ -94,9 +76,6 @@ async function _observedImpl(request: NextRequest): Promise<Response> {
       spf: hasSPF,
       dkim: hasDKIM,
       dmarc: hasDMARC,
-      bounce_rate: parseFloat(bounceRate),
-      total_outreach: total,
-      errors,
     });
   } catch (err) {
     console.error("[Deliverability] Error:", err);

@@ -25,10 +25,6 @@
       "schedule": "0 8 * * *"
     },
     {
-      "path": "/api/cron/backlink-pitch",
-      "schedule": "15 8 * * 1-5"
-    },
-    {
       "path": "/api/cron/monday-hunt",
       "schedule": "45 5 * * 1"
     },
@@ -163,10 +159,6 @@
     {
       "path": "/api/cron/clarity-weekly",
       "schedule": "10 7 * * 1"
-    },
-    {
-      "path": "/api/cron/backlink-send",
-      "schedule": "15 8 * * 1-5"
     },
     {
       "path": "/api/cron/serp-snapshot",
