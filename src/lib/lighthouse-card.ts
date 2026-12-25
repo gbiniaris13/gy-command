@@ -47,6 +47,9 @@ const EYEBROWS: Record<string, string> = {
   western_christmas: "Season's Greetings",
   orthodox_christmas: "Season's Greetings",
   new_year: "To the Year Ahead",
+  partner_christmas: "Merry Christmas",
+  partner_new_year: "To the Year Ahead",
+  client_new_year: "To the Year Ahead",
   western_easter: "Easter Greetings",
   orthodox_easter: "Kalo Pascha",
   thanksgiving: "With Gratitude",
@@ -94,6 +97,30 @@ export const CARD_ART: Record<string, CardArt> = {
     credit: "Elizabeth Blackwell, Pomegranates, A Curious Herbal, 1737",
     accent: "#6B2430",
   },
+};
+// 25/12/2026, George: brokers and travel advisors get their own cards, with
+// other paintings than the clients' ones; clients get a New Year card too.
+// Three Greek paintings, all public domain (Wikimedia Commons).
+CARD_ART.partner_christmas = {
+  src: `${ASSETS}/partner-christmas-v1.jpg`,
+  w: 474,
+  alt: "Children singing carols in a Greek courtyard, painted by Nikiforos Lytras in 1872",
+  credit: "Nikiforos Lytras, Carols, 1872",
+  accent: "#7A3226",
+};
+CARD_ART.partner_new_year = {
+  src: `${ASSETS}/partner-new-year-v1.jpg`,
+  w: 474,
+  alt: "Sailing ships on a calm sea at sunrise, painted by Constantinos Volanakis",
+  credit: "Constantinos Volanakis, Sailing Ships at Dawn",
+  accent: "#8A6A2F",
+};
+CARD_ART.client_new_year = {
+  src: `${ASSETS}/client-new-year-v1.jpg`,
+  w: 360,
+  alt: "The Argo under sail on a blue sea, painted by Constantinos Volanakis",
+  credit: "Constantinos Volanakis, Argo",
+  accent: "#3E5C7E",
 };
 CARD_ART.orthodox_christmas = CARD_ART.western_christmas;
 CARD_ART.new_year = CARD_ART.western_christmas;
