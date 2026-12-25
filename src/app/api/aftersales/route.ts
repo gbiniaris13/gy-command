@@ -14,6 +14,7 @@ import { greetingFor, baseText } from "@/lib/aftersales/templates";
 import { readState, updateState, emailKey, TEST_INBOX } from "@/lib/aftersales/store";
 import { sendCard, CARD_KINDS } from "@/lib/aftersales/card";
 import { resolveGreetings } from "@/lib/aftersales/names";
+import { autoKey, newYearSettings, partnerTouchId, type Group } from "@/lib/aftersales/newyear";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -58,11 +59,28 @@ export async function GET(req: Request) {
     }
     return { ...t, person, preview };
   });
-  return NextResponse.json({ ...cal, touches });
+  // The New Year cards that leave by themselves (25/12/2026), shown around the
+  // holiday only: the partners' list and the two switches.
+  let new_year = null;
+  if (cal.today.slice(5) >= "12-15" || cal.today.slice(5) <= "01-05") {
+    const year = Number(cal.today.slice(0, 4)) + (cal.today.slice(5, 7) === "12" ? 1 : 0);
+    const [ny, st] = await Promise.all([newYearSettings(), readState()]);
+    if (ny && ny.year === year) {
+      new_year = {
+        year,
+        exclude: ny.exclude,
+        auto: { partners: st.auto[autoKey("partners", year)] ?? null, clients: st.auto[autoKey("clients", year)] ?? null },
+        partners: ny.partners.map((p) => ({ ...p, status: st.touches[partnerTouchId(p, year)]?.status ?? "upcoming" })),
+      };
+    }
+  }
+  return NextResponse.json({ ...cal, touches, new_year });
 }
 
 type Body = {
-  action: "generate" | "send" | "skip" | "unskip" | "problem" | "resolve" | "clear_problem" | "name" | "never" | "mode";
+  action: "generate" | "send" | "skip" | "unskip" | "problem" | "resolve" | "clear_problem" | "name" | "never" | "mode" | "auto";
+  group?: Group;
+  year?: number;
   id?: string;
   subject?: string;
   body?: string;
@@ -105,6 +123,13 @@ export async function POST(req: Request) {
   }
   if (b.action === "mode") {
     await updateState((s) => { s.mode = b.mode === "live" ? "live" : "test"; });
+    return NextResponse.json({ ok: true });
+  }
+
+  if (b.action === "auto") {
+    if ((b.group !== "partners" && b.group !== "clients") || !Number.isInteger(b.year)) return NextResponse.json({ error: "group ή year λείπει" }, { status: 400 });
+    const k = autoKey(b.group, b.year!);
+    await updateState((s) => { if (b.on) s.auto[k] = now; else delete s.auto[k]; });
     return NextResponse.json({ ok: true });
   }
 

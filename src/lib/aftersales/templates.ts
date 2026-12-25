@@ -138,6 +138,26 @@ export function baseText(kind: Kind, c: Charter, p: Person, extra: { problem_not
           `Warmly,\nGeorge`,
         ].join("\n\n"),
       };
+    case "new_year":
+      // Only a wish, nothing to sell and no yacht (George, 25/12/2026). The
+      // print is Volanakis's Argo, credited on the card.
+      return {
+        subject: "Happy New Year from Athens",
+        body: [
+          g,
+          pick([
+            `Happy New Year to you and the people you love. May ${(extra.due ?? "").slice(0, 4) || "this year"} bring you good health, calm days and plenty to look forward to.`,
+            `Happy New Year from Athens. I wish you and everyone you love good health, good company and a bright ${(extra.due ?? "").slice(0, 4) || "year"}.`,
+            `A very happy New Year to you and your family. May ${(extra.due ?? "").slice(0, 4) || "this year"} be kind to you, and full of days worth remembering.`,
+          ], n),
+          pick([
+            `The ship on this card is the Argo, from the oldest Greek story of setting out for somewhere new. It felt right for the first day of the year.`,
+            `I chose the Argo for this card, the ship of the old Greek story about setting out for somewhere new. It suits the first day of a year.`,
+            `On the card is the Argo, the ship that set out for somewhere new in one of the oldest Greek stories. A good picture to begin a year with.`,
+          ], n, 1),
+          `Warmly,\nGeorge`,
+        ].join("\n\n"),
+      };
     case "holiday": {
       // The client network (30/11/2026): an American who wrote to us but has
       // not sailed with us. Only the wish: no yacht, no week, nothing to sell.

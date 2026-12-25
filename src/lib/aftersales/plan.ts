@@ -11,6 +11,9 @@
 //   holiday               one a year: Thanksgiving for Americans, else Christmas
 //   season                Americans also get a short Season's Greetings card
 //                         in mid-December (George, 26/11/2026)
+//   new_year              1 January, everyone who gets the December wishes
+//                         (George, 25/12/2026); the cron new-year-cards sends
+//                         it by itself once he has switched it on
 //   anniversary           +1 and +2 years, the lead charterer
 //   next_season           15 Sep to 31 Oct each year, the lead charterer
 //
@@ -50,7 +53,7 @@ export const GOOGLE_REVIEW_LINK = "https://g.page/r/CR_fG1ftsKWBEBM/review";
 
 export type Kind =
   | "thank_you" | "review" | "review_after_problem" | "advisor_report"
-  | "birthday" | "holiday" | "season" | "anniversary" | "next_season"
+  | "birthday" | "holiday" | "season" | "new_year" | "anniversary" | "next_season"
   // Requests that did not book (25/11/2026), one note per reason, at most two in twelve months.
   | "lost_budget" | "lost_silence" | "lost_dates" | "lost_last" | "lost_broker" | "lost_short";
 
@@ -62,6 +65,7 @@ export const KIND_EL: Record<Kind, string> = {
   birthday: "Γενέθλια",
   holiday: "Γιορτινό γράμμα",
   season: "Season's Greetings",
+  new_year: "Πρωτοχρονιά",
   anniversary: "Επέτειος ταξιδιού",
   next_season: "Νέα σεζόν",
   lost_budget: "Χαμένο: budget",
@@ -75,7 +79,7 @@ export const KIND_EL: Record<Kind, string> = {
 // Lower number wins when two fall on one person the same day.
 const PRIORITY: Record<Kind, number> = {
   review_after_problem: 0, thank_you: 1, review: 2, advisor_report: 3,
-  birthday: 4, holiday: 5, season: 5, anniversary: 6, next_season: 7,
+  birthday: 4, holiday: 5, season: 5, new_year: 5, anniversary: 6, next_season: 7,
   lost_budget: 8, lost_silence: 8, lost_dates: 8, lost_last: 9, lost_broker: 8, lost_short: 9,
 };
 // The 14-day spacing. A birthday is not spaced: it belongs to its day (and
@@ -494,6 +498,7 @@ export function networkTouches(c: Charter, years: number[]): Raw[] {
   const out: Raw[] = [];
   for (const y of years) {
     out.push({ kind: "season", person: p, due: `${y}-12-17`, expires: `${y}-12-23` });
+    out.push({ kind: "new_year", person: p, due: `${y}-01-01`, expires: `${y}-01-03` });
     if (p.country === "US") out.push({ kind: "holiday", person: p, due: addDays(thanksgiving(y), -3), expires: thanksgiving(y) });
     if (p.dob) { const d = sameDayInYear(p.dob, y); out.push({ kind: "birthday", person: p, due: d, expires: addDays(d, 1) }); }
   }
@@ -578,6 +583,9 @@ export function rawTouches(c: Charter, today: string): Raw[] {
         const sd = `${y}-12-17`, sx = `${y}-12-23`;
         if (!nearCharter(sd) && !nearCharter(sx)) out.push({ kind: "season", person: p, due: sd, expires: sx });
       }
+      // 25/12/2026, George: a New Year card for every client.
+      const nd = `${y}-01-01`, nx = `${y}-01-03`;
+      if (!nearCharter(nd) && !nearCharter(nx)) out.push({ kind: "new_year", person: p, due: nd, expires: nx });
       if (p.role === "lead") {
         const ns = `${y}-09-15`;
         if (ns > addDays(c.to, 30)) out.push({ kind: "next_season", person: p, due: ns, expires: `${y}-10-31` });
@@ -626,7 +634,7 @@ export async function buildCalendar(opts: { horizonDays?: number; state?: AfterS
   // A yearly message already sent to this person this year, by any route
   // (another charter, or by hand like the four Thanksgiving letters of
   // 25/11/2026), is never sent twice.
-  const YEARLY: Kind[] = ["birthday", "holiday", "season"];
+  const YEARLY: Kind[] = ["birthday", "holiday", "season", "new_year"];
   const sentThisYear = new Map<string, string>();
   for (const [id, t] of Object.entries(state.touches)) {
     if (t.status !== "sent" || t.test) continue;

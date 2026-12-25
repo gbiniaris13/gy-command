@@ -132,7 +132,8 @@ export async function generateTouch(kind: Kind, c: Charter, p: Person, opts: { s
   // A wish to the client network (a lost request, a lead still talking)
   // stays the hand-written card: no detail from a sales conversation goes
   // into a holiday card (30/11/2026).
-  const networkWish = !!(c.lost || c.network) && ["season", "holiday", "birthday"].includes(kind);
+  // The New Year card is the hand-written wish for everyone (25/12/2026).
+  const networkWish = kind === "new_year" || (!!(c.lost || c.network) && ["season", "holiday", "birthday"].includes(kind));
   if (said && !networkWish) try {
     const raw = await aiChat(system, user, { maxTokens: 8192, temperature: 0.5, model });
     let d = clean(parseLooseJson(raw) as { subject?: string; body?: string });

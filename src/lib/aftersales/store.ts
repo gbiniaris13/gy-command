@@ -9,6 +9,7 @@
 //             "live": Send goes to the guest. Only George flips it.
 
 import { getSetting, setSetting } from "@/lib/google-api";
+import { createServiceClient } from "@/lib/supabase-server";
 
 export const STATE_KEY = "aftersales_state_v1";
 export const TEST_INBOX = "george@georgeyachts.com";
@@ -47,9 +48,12 @@ export type AfterSalesState = {
   charters: Record<string, CharterState>;
   people: Record<string, PersonState>;
   mode: "test" | "live";
+  // 25/12/2026: what may leave by itself, and since when George allowed it,
+  // e.g. "new_year_partners_2027". Nothing leaves without its own key here.
+  auto: Record<string, string>;
 };
 
-const EMPTY: AfterSalesState = { touches: {}, lost: {}, charters: {}, people: {}, mode: "test" };
+const EMPTY: AfterSalesState = { touches: {}, lost: {}, charters: {}, people: {}, mode: "test", auto: {} };
 
 export async function readState(): Promise<AfterSalesState> {
   const raw = await getSetting(STATE_KEY);
@@ -62,6 +66,7 @@ export async function readState(): Promise<AfterSalesState> {
       charters: s.charters ?? {},
       people: s.people ?? {},
       mode: s.mode === "live" ? "live" : "test",
+      auto: s.auto ?? {},
     };
   } catch {
     return structuredClone(EMPTY);
@@ -70,6 +75,20 @@ export async function readState(): Promise<AfterSalesState> {
 
 export async function writeState(s: AfterSalesState): Promise<void> {
   await setSetting(STATE_KEY, JSON.stringify(s));
+}
+
+/** The same as updateState for a job that sends by itself: a database error
+ *  stops it. getSetting answers null on an error, so updateState could write
+ *  an empty state over the real one, and setSetting never says it failed. */
+export async function updateStateStrict(fn: (s: AfterSalesState) => void): Promise<void> {
+  const db = createServiceClient();
+  const { data, error } = await db.from("settings").select("value").eq("key", STATE_KEY).single();
+  if (error || !data?.value) throw new Error(`state not read: ${error?.message ?? "empty"}`);
+  const raw = JSON.parse(data.value) as Partial<AfterSalesState>;
+  const s: AfterSalesState = { ...structuredClone(EMPTY), ...raw };
+  fn(s);
+  const { error: werr } = await db.from("settings").upsert({ key: STATE_KEY, value: JSON.stringify(s), updated_at: new Date().toISOString() });
+  if (werr) throw new Error(`state not written: ${werr.message}`);
 }
 
 /** Read, change, write. Returns the new state. */

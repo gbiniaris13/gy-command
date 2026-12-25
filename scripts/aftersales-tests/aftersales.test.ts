@@ -165,9 +165,9 @@ const netCharter = (country: string | null, dob: string | null = null): Charter 
 
 test("network: Season's Greetings every December for everyone, Thanksgiving only when American, nothing to sell", () => {
   const r = (c: Charter) => rawTouches(c, "2026-11-30").map((x) => [x.kind, x.due]);
-  assert.deepEqual(r(netCharter(null)), [["season", "2026-12-17"], ["season", "2027-12-17"]]);
-  assert.deepEqual(r(netCharter("GR")), [["season", "2026-12-17"], ["season", "2027-12-17"]]);
-  assert.deepEqual(r(netCharter("US")), [["season", "2026-12-17"], ["holiday", "2026-11-23"], ["season", "2027-12-17"], ["holiday", "2027-11-22"]]);
+  assert.deepEqual(r(netCharter(null)), [["season", "2026-12-17"], ["new_year", "2026-01-01"], ["season", "2027-12-17"], ["new_year", "2027-01-01"]]);
+  assert.deepEqual(r(netCharter("GR")), [["season", "2026-12-17"], ["new_year", "2026-01-01"], ["season", "2027-12-17"], ["new_year", "2027-01-01"]]);
+  assert.deepEqual(r(netCharter("US")), [["season", "2026-12-17"], ["new_year", "2026-01-01"], ["holiday", "2026-11-23"], ["season", "2027-12-17"], ["new_year", "2027-01-01"], ["holiday", "2027-11-22"]]);
   assert.ok(r(netCharter(null, "1980-03-09")).some(([k, d]) => k === "birthday" && d === "2027-03-09"));
 });
 

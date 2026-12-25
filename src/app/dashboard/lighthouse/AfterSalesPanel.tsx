@@ -17,7 +17,7 @@ const BTN_GOLD = "rounded-full px-5 py-2 text-sm font-bold text-deep-space disab
 const INPUT = "w-full rounded-xl border border-white/15 bg-white/5 p-3 text-sm leading-relaxed text-soft-white outline-none focus:border-white/30";
 const LOST_EL = { budget: "Budget", silence: "Σιωπή", short: "Ήθελε λίγες μέρες", dates: "Ημερομηνίες", plans: "Άλλαξαν σχέδια", broker: "Άλλος broker", personal: "Προσωπικοί λόγοι" };
 const ROLE_EL = { lead: "πελάτης", guest: "επιβάτης", advisor: "advisor" };
-const CARD_KINDS = ["birthday", "holiday", "season"];
+const CARD_KINDS = ["birthday", "holiday", "season", "new_year"];
 
 function Chip({ children, tone = "neutral" }) {
   const map = { good: "bg-emerald/15 text-emerald", warn: "bg-amber/15 text-amber", bad: "bg-hot-red/15 text-hot-red", gold: "bg-[#DAA110]/15 text-[#DAA110]", neutral: "bg-white/10 text-muted-blue" };
@@ -275,6 +275,46 @@ export default function AfterSalesPanel({ departures = [], noCountry = 0, onPeop
     );
   };
 
+  // The New Year cards that leave by themselves (25/12/2026): one switch for
+  // the partners, one for the clients. Off means nothing leaves.
+  const setAuto = async (group, on) => {
+    const ny = cal.new_year;
+    const who = group === "partners" ? `${ny.partners.length} κάρτες συνεργατών, 1 Ιανουαρίου στις 10:00` : "οι κάρτες όλων των πελατών, 1 Ιανουαρίου στις 16:00";
+    if (on && !window.confirm(`Να φύγουν μόνες τους ${who}, από το Gmail σου;`)) return;
+    if (await post({ action: "auto", group, on, year: ny.year }, "auto-" + group)) await load();
+  };
+  const renderNewYear = () => {
+    const ny = cal.new_year;
+    if (!ny) return null;
+    const clients = cal.touches.filter((t) => t.kind === "new_year" && t.due === `${ny.year}-01-01` && t.status !== "skipped" && !t.trade_hint && !ny.exclude.includes(t.person.email.toLowerCase()));
+    const row = (group, title, when, count) => (
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-[15px] font-semibold text-soft-white">{title} · {count} {count === 1 ? "κάρτα" : "κάρτες"}</p>
+          <p className="mt-0.5 text-sm text-muted-blue">{when}</p>
+        </div>
+        {ny.auto[group] && <Chip tone="good">φεύγουν μόνες τους</Chip>}
+        <button className={ny.auto[group] ? BTN_GHOST : BTN_GOLD} style={ny.auto[group] ? undefined : { background: GOLD }} disabled={busy === "auto-" + group} onClick={() => setAuto(group, !ny.auto[group])}>
+          {ny.auto[group] ? "Σταμάτα" : "Να φύγουν μόνες τους"}
+        </button>
+      </div>
+    );
+    return (
+      <div className={CARD}>
+        <p className="text-[11px] font-bold uppercase tracking-[3px]" style={{ color: GOLD }}>Πρωτοχρονιά {ny.year}</p>
+        {row("partners", "Συνεργάτες, σύνδεσμοι, περιοδικά", "1 Ιανουαρίου, 10:00", ny.partners.length)}
+        {row("clients", "Όλοι οι πελάτες", "1 Ιανουαρίου, 16:00 (πρωί στη Νέα Υόρκη)", clients.length)}
+        <button className={`${BTN_GHOST} mt-3`} onClick={() => setOpen(open === "ny" ? null : "ny")}>{open === "ny" ? "Κλείσε" : "Δες τους συνεργάτες"}</button>
+        {open === "ny" && ny.partners.map((p) => (
+          <div key={p.key} className="mt-3 border-t border-white/10 pt-3">
+            <p className="text-sm text-muted-blue">{p.group_el} · {p.to}{p.status === "sent" ? " · στάλθηκε" : ""}</p>
+            <Preview text={p} kind="new_year" />
+          </div>
+        ))}
+      </div>
+    );
+  };
+
   // A plain render function, not a nested component: a nested component would
   // remount on every keystroke and the text box would lose focus.
   const renderToday = (t) => {
@@ -372,6 +412,8 @@ export default function AfterSalesPanel({ departures = [], noCountry = 0, onPeop
       )}
       {flash && <p className="rounded-xl bg-emerald/15 p-3 text-sm text-emerald">{flash}</p>}
       {err && <p className="rounded-xl bg-hot-red/15 p-3 text-sm text-hot-red">{err}</p>}
+
+      {renderNewYear()}
 
       {/* Today */}
       <p className="pt-2 text-[11px] font-bold uppercase tracking-[3px]" style={{ color: GOLD }}>Σήμερα · {actionable}</p>

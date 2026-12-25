@@ -125,8 +125,8 @@ CARD_ART.client_new_year = {
 CARD_ART.orthodox_christmas = CARD_ART.western_christmas;
 CARD_ART.new_year = CARD_ART.western_christmas;
 
-export function greetingCard({ kind, subject, body, closing: closingIn }: { kind: string; subject: string; body: string; closing?: string }): string {
-  const eyebrow = EYEBROWS[kind] ?? "With Warm Wishes";
+export function greetingCard({ kind, subject, body, closing: closingIn, eyebrow: eyebrowIn }: { kind: string; subject: string; body: string; closing?: string; eyebrow?: string }): string {
+  const eyebrow = eyebrowIn ?? EYEBROWS[kind] ?? "With Warm Wishes";
   const greek = kind === "name_day";
   const art = CARD_ART[kind] ?? null;
   const accent = art?.accent ?? GOLD;
