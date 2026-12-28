@@ -216,6 +216,9 @@ const BOT_UA = new RegExp(
     "go-http-client", "\\bjava/", "okhttp", "libwww", "httpclient",
     "headlesschrome", "phantomjs", "\\bbot\\b", "spider", "crawler",
     "urlscan", "scanner", "validator", "monitoring", "preview\\b",
+    // 2026-12-28: a receipt-reading service that renders emails to documents
+    // and loads their images. A machine, never a reader.
+    "veryfi", "docconvert",
   ].join("|"),
   "i",
 );
