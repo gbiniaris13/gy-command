@@ -403,11 +403,18 @@ async function create(asked: Row): Promise<NextResponse> {
 
 async function act(asked: Row): Promise<NextResponse> {
   if (asked.move === "list") {
-    const rows = await listCabins();
+    // The messages nobody here has read yet, by charter. When they cannot be counted, the list says so with null.
+    const [rows, waiting] = await Promise.all([
+      listCabins(),
+      createServiceClient().from("cabin_chat_messages").select("cabin_id").eq("sender_role", "charterer").is("read_at_admin", null).limit(2000),
+    ]);
+    const unread = new Map<string, number>();
+    for (const m of (waiting.data ?? []) as Row[]) unread.set(String(m.cabin_id), (unread.get(String(m.cabin_id)) ?? 0) + 1);
     return done({
       cabins: rows.filter((c) => !(c as { deleted_at?: string }).deleted_at).map((c) => ({
         id: c.id, status: c.status, vessel: c.vessel_name, from: day(c.charter_period_from), to: day(c.charter_period_to), name: c.principal_charterer_name,
         email: c.principal_charterer_email, percent: num(c.brief_completion_percent) ?? 0, submitted: moment(c.brief_submitted_at), concierge: c.concierge_mode_active === true, members: num(c.members_count) ?? 0,
+        unread: waiting.error ? null : Math.min(unread.get(String(c.id)) ?? 0, 100),
       })),
     });
   }
