@@ -8,8 +8,7 @@ import { isHouseEmail } from "@/lib/house-user";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
-import { getRequest } from "@/lib/helm-admin";
-import { scanSupplierYachts } from "@/lib/helm/extract";
+import { actScanYachts } from "@/lib/helm/extract-act";
 
 export const runtime = "nodejs";
 // 300: these call the same extractor as /extract. A big paste (a whole fleet
@@ -31,29 +30,5 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const { id } = await ctx.params;
   const email = await adminEmail();
   if (!email) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-
-  const r = await getRequest(id);
-  if (!r) return NextResponse.json({ error: "not-found" }, { status: 404 });
-
-  const body = await req.json().catch(() => ({}));
-  // useImported → scan the supplier email(s) already imported from Gmail (their
-  // brochures are already transcribed into supplier_raw). Otherwise a fresh paste.
-  const useImported = body?.useImported === true;
-  const text = (useImported ? (r.supplier_raw ?? "") : (body?.text ?? "")).toString().trim();
-  if (!text) {
-    return NextResponse.json(
-      { error: useImported ? "No supplier emails imported yet — import them from Gmail below first." : "Paste the supplier email first." },
-      { status: 400 },
-    );
-  }
-
-  try {
-    const yachts = await scanSupplierYachts(text);
-    if (!yachts.length) {
-      return NextResponse.json({ error: "No yachts found in this email. Check the text and try again." }, { status: 400 });
-    }
-    return NextResponse.json({ ok: true, yachts });
-  } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 });
-  }
+  return actScanYachts(id, await req.json().catch(() => ({})));
 }

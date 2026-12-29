@@ -8,7 +8,7 @@ import { isHouseEmail } from "@/lib/house-user";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
-import { createBrochureUploadUrl, PROPOSALS_BUCKET } from "@/lib/helm/storage";
+import { actBrochureUploadUrl } from "@/lib/helm/media-act";
 
 export const runtime = "nodejs";
 
@@ -27,15 +27,5 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const { id } = await ctx.params;
   const email = await adminEmail();
   if (!email) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-
-  const body = await req.json().catch(() => null);
-  if (!body || typeof body !== "object" || !body.filename) {
-    return NextResponse.json({ error: "filename required" }, { status: 400 });
-  }
-  try {
-    const { path, token } = await createBrochureUploadUrl(id, String(body.filename));
-    return NextResponse.json({ ok: true, path, token, bucket: PROPOSALS_BUCKET });
-  } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 });
-  }
+  return actBrochureUploadUrl(id, await req.json().catch(() => null));
 }
