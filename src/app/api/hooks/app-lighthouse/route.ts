@@ -10,6 +10,9 @@
 //     fresh      the snapshot taken again, then the clients
 //     generate   the words of one message. NOTHING is sent
 //     send       one message, with the words he read. test: to himself only
+//     save       his own words for a message, before its day. NOTHING is sent
+//     card       a card as it reaches them, to look at
+//     partner    one New Year card of a partner: to himself, out, or back in
 //     skip, unskip, problem, resolve, clear_problem, name, mode, auto
 //     fill       a birthday, a country, an anniversary, a charter of a client
 //     add        a new client, from a passport
@@ -26,11 +29,13 @@ import { NextRequest, type NextResponse } from "next/server";
 import { answer, day, line, moment, refusal } from "@/lib/app-door";
 import { beginOnce, finishOnce } from "@/lib/app-once";
 import { actAfterSales, afterSalesView, type AfterSalesBody } from "@/lib/aftersales/act";
-import { CARD_KINDS } from "@/lib/aftersales/card";
+import { CARD_KINDS, cardHtml, designOf, sendCardAs } from "@/lib/aftersales/card";
 import { addDays } from "@/lib/aftersales/dates";
-import { updateStateGuarded } from "@/lib/aftersales/store";
+import { newYearSettings, partnerTouchId } from "@/lib/aftersales/newyear";
+import { TEST_INBOX, updateStateGuarded } from "@/lib/aftersales/store";
 import { createSeasonEdition } from "@/lib/helm/season-edition";
 import { actLighthouse, lighthouseView, refreshLighthouse } from "@/lib/lighthouse-act";
+import { CARD_ART } from "@/lib/lighthouse-card";
 import { keepPaper, readContract, readPassport } from "@/lib/lighthouse-papers";
 import { createServiceClient } from "@/lib/supabase-server";
 
@@ -119,6 +124,7 @@ async function year() {
       trade: !!t.trade_hint,
       lost: c?.lost?.reason_text ? line(c.lost.reason_text.replace(/^\[[a-z]+\]\s*/, ""), 300) : null,
       card: CARD_KINDS.includes(t.kind),
+      design: CARD_KINDS.includes(t.kind) ? designOf(t.kind, !t.person.country || t.person.country === "US") : null,
       subject: words?.subject ?? null,
       body: words?.body ?? null,
       written: !done && !!t.state?.body,
@@ -156,6 +162,7 @@ async function year() {
       today: cal.today,
       live: cal.mode === "live",
       touches,
+      pictures: Object.fromEntries(Object.entries(CARD_ART).map(([k, art]) => [k, art.src])),
       charters,
       noCountry: [...new Set(cal.charters.flatMap((c) => c.people).filter((p) => p.role !== "advisor" && !p.country).map((p) => p.first_name))],
       lost: Object.entries(lost).sort((a, b) => b[1] - a[1]).map(([category, count]) => ({ category, count })),
@@ -164,7 +171,7 @@ async function year() {
         partnersAuto: !!ny.auto.partners,
         clientsAuto: !!ny.auto.clients,
         clients: cal.touches.filter(newYearCard).length,
-        partners: ny.partners.map((p) => ({ key: p.key, group: p.group_el, to: p.to, subject: p.subject, body: p.body, sent: p.status === "sent" })),
+        partners: ny.partners.map((p) => ({ key: p.key, group: p.group_el, to: p.to, subject: p.subject, body: p.body, sent: p.status === "sent", out: p.status === "skipped", eyebrow: p.eyebrow ?? null })),
       },
     },
   });
@@ -235,7 +242,7 @@ async function send(asked: Asked): Promise<NextResponse> {
   }
   let reply: { status: number; said: Said };
   try {
-    reply = await ran(after({ action: "send", id, subject, body, test }));
+    reply = await ran(after({ action: "send", id, subject, body, test, ahead: asked.ahead === true }));
   } catch (e) {
     // A clear refusal of Gmail means nothing left. Anything else may have.
     const refused = /^gmail (send )?4\d\d/.test(String((e as Error)?.message ?? ""));
@@ -247,6 +254,31 @@ async function send(asked: Asked): Promise<NextResponse> {
   if (really && reply.status === 200 && reply.said.test === true) return no("mode");
   if (reply.status === 200) return answer({ ok: true, already: false });
   return reply.status >= 500 ? no("not_sent") : no("refused", { say: line(reply.said.error, 300) });
+}
+
+/** One card of the partners' list: he looks at it in his inbox, leaves it out, or brings it back. */
+async function partner(asked: Asked): Promise<NextResponse> {
+  const settings = await newYearSettings(), p = settings?.partners.find((x) => x.key === text(asked.person));
+  if (!settings || !p) return no("gone");
+  if (asked.test === true) {
+    try {
+      await sendCardAs({ to: TEST_INBOX, subject: `[ΔΟΚΙΜΗ για ${p.to}] ${p.subject}`, body: p.body, cardKind: "partner_new_year", eyebrow: p.eyebrow });
+    } catch {
+      return no("not_sent");
+    }
+    return answer({ ok: true });
+  }
+  if (typeof asked.on !== "boolean") return bad();
+  const id = partnerTouchId(p, settings.year);
+  let left = false;
+  await updateStateGuarded((s) => {
+    const cur = s.touches[id];
+    left = cur?.status === "sent";
+    if (left) return;
+    if (asked.on) delete s.touches[id];
+    else s.touches[id] = { status: "skipped", at: new Date().toISOString(), skip_reason: "το παρέλειψες" };
+  });
+  return left ? no("sent") : answer({ ok: true });
 }
 
 async function edition(asked: Asked): Promise<NextResponse> {
@@ -282,6 +314,19 @@ async function act(asked: Asked): Promise<NextResponse> {
         return { written: { subject: g.subject, body: g.body, warnings: g.warnings ?? [], recent: g.recent_inbound ? { at: day(g.recent_inbound.at), text: line(g.recent_inbound.snippet, 300) } : null } };
       });
     case "send": return send(asked);
+    case "partner": return partner(asked);
+    case "save": {
+      const subject = text(asked.subject), body = text(asked.body);
+      if (!id || !subject || !body) return bad();
+      if (subject.length > MAX.subject || body.length > MAX.body) return no("too_long");
+      return told(after({ action: "save", id, subject, body, ahead: true }));
+    }
+    case "card": {
+      const subject = text(asked.subject), body = text(asked.body), design = text(asked.design);
+      if (!subject || !body || !Object.hasOwn(CARD_ART, design)) return bad();
+      if (subject.length > MAX.subject || body.length > MAX.body) return no("too_long");
+      return answer({ ok: true, html: cardHtml({ subject, body, cardKind: design, eyebrow: text(asked.label).slice(0, 80) || undefined }) });
+    }
     case "skip":
       if (!id) return bad();
       return told(after({ action: "skip", id, reason: text(asked.note).slice(0, MAX.reason) || "το παρέλειψες" }));

@@ -18,15 +18,23 @@ export function splitSignOff(body: string): { body: string; closing: string } {
   return { body: body.trim(), closing: "Warmly," };
 }
 
+/** Which design a wish leaves in. */
+export const designOf = (kind: Kind, us: boolean): string =>
+  kind === "birthday" ? "birthday" : kind === "new_year" ? "client_new_year" : kind === "season" ? "western_christmas" : us ? "thanksgiving" : "western_christmas";
+
 export async function sendCard(args: { to: string; subject: string; body: string; kind: Kind; us: boolean }): Promise<{ messageId: string }> {
-  const cardKind = args.kind === "birthday" ? "birthday" : args.kind === "new_year" ? "client_new_year" : args.kind === "season" ? "western_christmas" : args.us ? "thanksgiving" : "western_christmas";
-  return sendCardAs({ to: args.to, subject: args.subject, body: args.body, cardKind });
+  return sendCardAs({ to: args.to, subject: args.subject, body: args.body, cardKind: designOf(args.kind, args.us) });
+}
+
+/** The card itself, as it reaches them: to send, and to look at before. */
+export function cardHtml(args: { subject: string; body: string; cardKind: string; eyebrow?: string }): string {
+  const { body, closing } = splitSignOff(args.body);
+  return greetingCard({ kind: args.cardKind, eyebrow: args.eyebrow, subject: args.subject.replace(/^\[ΔΟΚΙΜΗ[^\]]*\]\s*/, ""), body, closing });
 }
 
 /** One card in a named design; `eyebrow` for a card in Greek. */
 export async function sendCardAs(args: { to: string; subject: string; body: string; cardKind: string; eyebrow?: string }): Promise<{ messageId: string }> {
-  const { body, closing } = splitSignOff(args.body);
-  const html = greetingCard({ kind: args.cardKind, eyebrow: args.eyebrow, subject: args.subject.replace(/^\[ΔΟΚΙΜΗ[^\]]*\]\s*/, ""), body, closing });
+  const html = cardHtml(args);
   const boundary = `gy_card_${Date.now()}`;
   const raw = Buffer.from(
     [

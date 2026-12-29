@@ -71,7 +71,7 @@ export async function afterSalesView(days: number) {
 }
 
 export type AfterSalesBody = {
-  action: "generate" | "send" | "skip" | "unskip" | "problem" | "resolve" | "clear_problem" | "name" | "never" | "mode" | "auto";
+  action: "generate" | "send" | "skip" | "unskip" | "problem" | "resolve" | "clear_problem" | "name" | "never" | "mode" | "auto" | "save";
   group?: Group;
   year?: number;
   id?: string;
@@ -85,7 +85,13 @@ export type AfterSalesBody = {
   on?: boolean;
   mode?: "test" | "live";
   test?: boolean; // "Δοκιμή σε μένα": this one send goes to george@, whatever the mode
+  // Before its day, from George's own app only (29/12/2026): the page never
+  // says this, and answers as it always did.
+  ahead?: boolean;
 };
+
+/** What stops a message, whoever wrote it. The rest is told and left to him. */
+const hardOnes = (problems: string[]) => problems.filter((p) => /long dash|Greek|review link|only the Google|Trustpilot|no links|no review ask|brackets/.test(p));
 
 /** `update` is how the state is written: the app's door brings a stricter one. */
 export async function actAfterSales(b: AfterSalesBody, update: (fn: (s: AfterSalesState) => void) => Promise<unknown> = updateState) {
@@ -140,7 +146,10 @@ export async function actAfterSales(b: AfterSalesBody, update: (fn: (s: AfterSal
     return NextResponse.json({ ok: true });
   }
 
-  if (["held", "skipped", "sent", "upcoming"].includes(t.status)) {
+  // Before its day he may change its words, see it in his own inbox, and let a
+  // card leave early. A letter about a charter waits for its day.
+  const early = t.status === "upcoming" && b.ahead === true && (b.action === "save" || (b.action === "send" && (b.test === true || CARD_KINDS.includes(t.kind))));
+  if (["held", "skipped", "sent", "upcoming"].includes(t.status) && !early) {
     return NextResponse.json({ error: `Αυτό το μήνυμα δεν είναι για σήμερα (${t.reason_el || t.status}).` }, { status: 409 });
   }
 
@@ -158,13 +167,27 @@ export async function actAfterSales(b: AfterSalesBody, update: (fn: (s: AfterSal
     return NextResponse.json({ ok: true, generated: g });
   }
 
+  if (b.action === "save") {
+    const subject = (b.subject ?? "").trim(), body = (b.body ?? "").trim();
+    if (!subject || !body) return NextResponse.json({ error: "Λείπει το κείμενο." }, { status: 400 });
+    const hard = hardOnes(checkAfterSales(t.kind, { subject, body }, { greeting: greetingFor(t.kind, t.person, c), fullName: t.person.full_name }));
+    if (hard.length) return NextResponse.json({ error: `Δεν κρατήθηκε: ${hard.join("; ")}` }, { status: 422 });
+    let left = false;
+    await update((s) => {
+      const cur = s.touches[t.id];
+      if (cur?.status === "sent" || cur?.status === "skipped") { left = true; return; }
+      s.touches[t.id] = { ...(cur ?? {}), status: "generated", at: now, subject, body, warnings: [] };
+    });
+    return left ? NextResponse.json({ error: "Αυτό το μήνυμα έφυγε ή παραλείφθηκε στο μεταξύ." }, { status: 409 }) : NextResponse.json({ ok: true });
+  }
+
   if (b.action === "send") {
     if (t.status === "waiting") return NextResponse.json({ error: t.reason_el }, { status: 409 });
     const subject = (b.subject ?? state.touches[t.id]?.subject ?? "").trim();
     const body = (b.body ?? state.touches[t.id]?.body ?? "").trim();
     if (!subject || !body) return NextResponse.json({ error: "Πάτα πρώτα Generate." }, { status: 400 });
     const problems = checkAfterSales(t.kind, { subject, body }, { greeting: greetingFor(t.kind, t.person, c), fullName: t.person.full_name });
-    const hard = problems.filter((p) => /long dash|Greek|review link|only the Google|Trustpilot|no links|no review ask|brackets/.test(p));
+    const hard = hardOnes(problems);
     if (hard.length) return NextResponse.json({ error: `Δεν στάλθηκε: ${hard.join("; ")}` }, { status: 422 });
     const live = state.mode === "live" && b.test !== true;
     const to = live ? t.person.email : TEST_INBOX;
@@ -172,6 +195,8 @@ export async function actAfterSales(b: AfterSalesBody, update: (fn: (s: AfterSal
     const sent = CARD_KINDS.includes(t.kind)
       ? await sendCard({ to, subject: subj, body, kind: t.kind, us: !t.person.country || t.person.country === "US" })
       : await sendHelmEmail({ to, subject: subj, body });
+    // A look at it before its day changes nothing: its words stay as they are.
+    if (!live && t.status === "upcoming") return NextResponse.json({ ok: true, sent_to: to, test: true });
     await update((s) => {
       const cur = s.touches[t.id] ?? { status: "generated" as const, at: now };
       if (live) s.touches[t.id] = { status: "sent", at: now, subject, body, message_id: sent.messageId, sent_to: to };
