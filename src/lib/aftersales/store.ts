@@ -91,6 +91,27 @@ export async function updateStateStrict(fn: (s: AfterSalesState) => void): Promi
   if (werr) throw new Error(`state not written: ${werr.message}`);
 }
 
+/** For George's own app (29/12/2026): the row is written only if nobody wrote
+ *  it since it was read, and tried again otherwise. The New Year cards write
+ *  this row as each one leaves: a move of his in the same second must not take
+ *  back the mark that a card has been sent. */
+export async function updateStateGuarded(fn: (s: AfterSalesState) => void): Promise<void> {
+  const db = createServiceClient();
+  for (let i = 0; i < 6; i++) {
+    const { data, error } = await db.from("settings").select("value, updated_at").eq("key", STATE_KEY).single();
+    if (error || !data?.value) throw new Error(`state not read: ${error?.message ?? "empty"}`);
+    const s: AfterSalesState = { ...structuredClone(EMPTY), ...(JSON.parse(data.value) as Partial<AfterSalesState>) };
+    fn(s);
+    const { data: took, error: werr } = await db.from("settings")
+      .update({ value: JSON.stringify(s), updated_at: new Date().toISOString() })
+      .eq("key", STATE_KEY).eq("updated_at", data.updated_at).select("key");
+    if (werr) throw new Error(`state not written: ${werr.message}`);
+    if (took?.length) return;
+    await new Promise((r) => setTimeout(r, 120 * (i + 1)));
+  }
+  throw new Error("state not written: it kept changing");
+}
+
 /** Read, change, write. Returns the new state. */
 export async function updateState(fn: (s: AfterSalesState) => void): Promise<AfterSalesState> {
   const s = await readState();

@@ -23,6 +23,7 @@ const nextConfig: NextConfig = {
     "/api/hooks/app-helm-talk": ["./.claude/skills/yacht-followup/SKILL.md"],
     // 2026-11-25: the After sales engine reads its playbook the same way.
     "/api/aftersales": ["./.claude/skills/after-sales/SKILL.md"],
+    "/api/hooks/app-lighthouse": ["./.claude/skills/after-sales/SKILL.md"],
     // 2026-12-03: the Morning Helm prepares follow-up texts with the same playbook.
     "/api/cron/morning-helm": ["./.claude/skills/yacht-followup/SKILL.md"],
   },
