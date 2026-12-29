@@ -838,11 +838,17 @@ export type LogbookData = {
 // again first. If that fails the page shows what it has.
 const GOOGLE_STALE_MS = 3 * 60 * 60 * 1000;
 
-export async function loadLogbook(): Promise<LogbookData> {
+export function googleIsOld(stored: LogbookGsc): boolean {
+  const age = stored.updated_at ? Date.now() - Date.parse(stored.updated_at) : Infinity;
+  return age > GOOGLE_STALE_MS;
+}
+
+// `google: false` (29/12/2026, George's own app): what is stored, at once.
+// The app shows it and asks for the Google numbers after.
+export async function loadLogbook({ google = true }: { google?: boolean } = {}): Promise<LogbookData> {
   try {
-    const stored = await readJson<LogbookGsc>("gsc");
-    const age = stored?.updated_at ? Date.now() - Date.parse(stored.updated_at) : Infinity;
-    if (stored && age > GOOGLE_STALE_MS) {
+    const stored = google ? await readJson<LogbookGsc>("gsc") : null;
+    if (stored && googleIsOld(stored)) {
       await refreshGoogle();
       await refreshSeo();
     }
